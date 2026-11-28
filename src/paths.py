@@ -173,8 +173,8 @@ def _from_4(name: str, data: dict) -> dict:
 
 
 def _from_5(name: str, data: dict) -> dict:
-    """Format 6: settings.json may carry "NoPreviews" (Disable Overview previews). Older files have
-    none: previews stay on."""
+    """Format 6: settings.json may carry "NoPreviews" (1.0.3's Disable Overview Previews). No longer read: it
+    is ignored, and dropped the next time the file is written."""
     return data
 
 
