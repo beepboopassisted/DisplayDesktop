@@ -40,7 +40,7 @@ SETTLE_MS = 1000
 SETTLE_TRIES = 3
 CREATE_NEW_CONSOLE = 0x10  # (a console program gets a console of its own; windowed ones don't care)
 CAPTURE_BUDGET_MS = 50  # previews captured per switch at most this long (only windows without one)
-PREVIEW_FRESH_S = 2.5  # a window in use gets a new background preview at most this often (default; the setting)
+PREVIEW_FRESH_S = 5.0  # a window in use gets a new background preview at most this often
 PREVIEW_MAX_AGE_S = 60.0  # any shown window's preview is taken again in the background when older
 PREVIEW_RETRY_S = 60.0  # a window whose capture gave nothing is not tried again for this long
 SLIDE_HOLD_S = 0.6  # no background capture starts this long after a switch begins (its slide runs)
@@ -184,7 +184,6 @@ class DesktopManager:
         self._hidden_at: dict[int, float] = {}  # window -> perf_counter when we last hid it
         self._used_at: dict[int, float] = {}  # window -> time.monotonic() it was last seen in the foreground
         self.previews = True  # window previews are taken (off: Enable Overview Previews unchecked; see set_previews)
-        self.preview_fresh_s = PREVIEW_FRESH_S  # a window in use: a new preview at most this often (the setting's slider)
         self._persisted: set[int] = set()
         self._stale_journals: list[str] = []  # ours in folders moved away from (_drop_stale_journal)
         # ours in the default folder while the folder in use is offline (_write_fallback): only for the
@@ -1147,7 +1146,7 @@ class DesktopManager:
     def _refresh_previews(self, is_window) -> None:
         """Keeps the previews of the shown desktops' windows current in the background, so a switch
         never waits on a capture: a window without one, one in use since its preview (at most every
-        preview_fresh_s), and any preview older than PREVIEW_MAX_AGE_S. Nothing while they are off."""
+        PREVIEW_FRESH_S), and any preview older than PREVIEW_MAX_AGE_S. Nothing while they are off."""
         self._collect_previews()
         for d in (self._used_at, self._hidden_at):
             for h in [h for h in d if not is_window(h)]:
@@ -1158,7 +1157,7 @@ class DesktopManager:
         fg = self._win.get_foreground()
         if fg:
             self._used_at[fg] = now
-        shots, wanted, fresh = self.snapshots, [], self.preview_fresh_s
+        shots, wanted = self.snapshots, []
         for st in self._monitors.values():
             for h in st.desktops[st.current]:
                 if h in self._hidden:
@@ -1168,7 +1167,7 @@ class DesktopManager:
                     if not shots.failed_recently(h, PREVIEW_RETRY_S):
                         wanted.append(h)
                 elif now - shot.at >= PREVIEW_MAX_AGE_S or \
-                        (self._used_at.get(h, 0.0) > shot.at and now - shot.at >= fresh):
+                        (self._used_at.get(h, 0.0) > shot.at and now - shot.at >= PREVIEW_FRESH_S):
                     wanted.append(h)
         shots.refresh(wanted)
 
