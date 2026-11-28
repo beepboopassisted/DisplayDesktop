@@ -11,6 +11,21 @@ from unittest import mock
 from src import paths, settings
 
 
+def init_statements(fn) -> set[str]:
+    """Every statement in a function, as code (comments are not code: a call commented out is not there).
+    Compare with code(...): both written the parser's way (quotes, spacing)."""
+    import ast
+    import inspect
+    import textwrap
+    tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
+    return {ast.unparse(n) for n in ast.walk(tree) if isinstance(n, ast.stmt)}
+
+
+def code(line: str) -> str:
+    import ast
+    return ast.unparse(ast.parse(line))
+
+
 class Settings(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="dd-settings-")
@@ -110,31 +125,18 @@ class Settings(unittest.TestCase):
         self.assertEqual(L.t("settings.previews"), "Enable Overview Previews")
         self.assertNotIn("settings.noPreviews", L._TEXT, "the old wording is gone")
 
-    def test_previews_are_on_with_a_two_and_a_half_second_slider_by_default(self):
+    def test_previews_have_no_slider_and_refresh_at_a_fixed_interval(self):
         from src import desktop_manager as DM
-        self.assertTrue(settings.get("Previews"))
-        self.assertEqual(settings.stepped("PreviewMs"), 2500)
-        self.assertEqual(settings.RANGES["PreviewMs"], (500, 5000, 500))
-        self.assertEqual(DM.PREVIEW_FRESH_S, 2.5)
-        settings.set("PreviewMs", 5000)
-        self.assertEqual(self.read(), '{"PreviewMs":5000,"Format":%d}' % paths.FORMAT)
-        for text in ('{"PreviewMs":5500}', '{"PreviewMs":250}', '{"PreviewMs":"1000"}', '{"PreviewMs":1200}'):
-            with open(self.file, "w", encoding="utf-8") as fh:
-                fh.write(text)
-            self.assertEqual(settings.stepped("PreviewMs"), 2500, text)
-
-    def test_the_previews_slider_sets_the_manager_s_refresh_at_once(self):
         from src import settings_window as SW
-        told = []
-        dlg = SimpleNamespace(_on_preview_ms=told.append, _on_settle=None, _controls={SW.ID_PREVIEW_MS: 1},
-                              _show_sliders=lambda: None)
-        with mock.patch.object(SW.console, "log"):
-            for pos in (10, 10, 1, 12):
-                with mock.patch.object(SW.G, "SendMessageW", return_value=pos):
-                    SW.SettingsWindow._slider_moved(dlg, SW.ID_PREVIEW_MS)
-        self.assertEqual(told, [5000, 500, 5000], "5 s (once), 0.5 s, past the end: 5 s")
-        self.assertEqual(settings.get("PreviewMs"), 5000)
-        self.assertEqual(settings.get("SettleMs"), 1000, "the other slider's setting untouched")
+        self.assertTrue(settings.get("Previews"))
+        self.assertEqual(DM.PREVIEW_FRESH_S, 5.0, "fixed: hidden windows can't be captured, a slider can't make them move")
+        self.assertNotIn("PreviewMs", settings.DEFAULTS)
+        self.assertEqual(list(SW.SLIDERS), [SW.ID_SETTLE], "Auto-restore Layout's slider only")
+        with open(self.file, "w", encoding="utf-8") as fh:
+            fh.write('{"PreviewMs":500,"UseGpu":false}')
+        settings.set("StartMenu", True)
+        self.assertEqual(self.read(), '{"UseGpu":false,"StartMenu":true,"Format":%d}' % paths.FORMAT,
+                         "a time stored by the removed slider is dropped by the next write")
 
     def test_the_option_rows_order(self):
         from src import settings_window as SW
@@ -147,8 +149,6 @@ class Settings(unittest.TestCase):
         self.assertEqual(at, sorted(at), "Start With Windows, Add To Start Menu, Restore Applications On Restart, "
                                          "Use GPU Acceleration, Enable Overview Previews, Auto-restore Layout, "
                                          "then Show Advanced")
-        self.assertLess(src.index('"PreviewMs"'), src.index('"settings.settleHint"'),
-                        "the previews slider right under its option, above Auto-restore Layout's")
 
     def test_the_tray_applies_it_at_start_and_after_a_folder_move(self):
         from src import tray as T
@@ -158,8 +158,8 @@ class Settings(unittest.TestCase):
                 mock.patch.object(T.console, "is_open", return_value=False):
             T.TrayApp._apply_options(SimpleNamespace(mgr=mgr))
         mgr.set_previews.assert_called_once_with(False)
-        src = __import__("inspect").getsource(T.TrayApp.__init__)
-        self.assertIn('self.mgr.set_previews(settings.get("Previews"))', src, "at start, before the first sync")
+        self.assertIn(code('self.mgr.set_previews(settings.get("Previews"))'), init_statements(T.TrayApp.__init__),
+                      "at start, before the first sync (a statement, not text in a comment)")
 
     def test_auto_restore_is_on_at_one_second_by_default(self):
         self.assertTrue(settings.get("AutoRestore"))
@@ -188,7 +188,7 @@ class Settings(unittest.TestCase):
     def test_the_checkbox_and_slider_set_the_manager_s_time_at_once(self):
         from src import settings_window as SW
         told = []
-        dlg = SimpleNamespace(_on_settle=told.append, _on_preview_ms=None, _controls={}, _show_sliders=lambda: None)
+        dlg = SimpleNamespace(_on_settle=told.append, _controls={}, _show_sliders=lambda: None)
         with mock.patch.object(SW.console, "log"):
             self.assertIs(SW.SettingsWindow._set_auto_restore(dlg, False), False)
             self.assertIs(SW.SettingsWindow._set_auto_restore(dlg, True), True)
@@ -217,15 +217,13 @@ class Settings(unittest.TestCase):
     def test_the_tray_gives_the_manager_the_time_at_start_and_after_a_folder_move(self):
         from src import tray as T
         settings.set("SettleMs", 2000)
-        settings.set("PreviewMs", 4500)
-        mgr = SimpleNamespace(restore_apps=False, set_previews=mock.Mock(), settle_ms=1000, preview_fresh_s=2.5)
+        mgr = SimpleNamespace(restore_apps=False, set_previews=mock.Mock(), settle_ms=1000)
         with mock.patch.object(T.gpu, "set_enabled"), mock.patch.object(T.shortcut, "set_enabled"), \
                 mock.patch.object(T.console, "is_open", return_value=False):
             T.TrayApp._apply_options(SimpleNamespace(mgr=mgr))
-        self.assertEqual((mgr.settle_ms, mgr.preview_fresh_s), (2000, 4.5))
-        src = __import__("inspect").getsource(T.TrayApp.__init__)
-        self.assertIn("self.mgr.settle_ms = settings.settle_ms()", src, "at start, before the first sync")
-        self.assertIn('self.mgr.preview_fresh_s = settings.stepped("PreviewMs") / 1000', src)
+        self.assertEqual(mgr.settle_ms, 2000)
+        self.assertIn(code("self.mgr.settle_ms = settings.settle_ms()"), init_statements(T.TrayApp.__init__),
+                      "at start, before the first sync (a statement, not text in a comment)")
 
     def test_a_wrong_gpu_value_reads_as_the_default(self):
         for wrong in ('{"UseGpu":"yes"}', '{"UseGpu":1}'):

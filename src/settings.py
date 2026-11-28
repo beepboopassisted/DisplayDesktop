@@ -21,16 +21,13 @@ DEFAULTS: dict[str, bool | int | str] = {
     "UseGpu": True,        # Use GPU Acceleration: each monitor's slide runs on the GPU that drives it
     "RestoreApps": False,   # Restore Applications On Restart: after a Windows restart, apps that were open start again
     "Previews": True,       # Enable Overview Previews (off: no window captures; hidden windows show as icons)
-    "PreviewMs": 2500,      # ... on: a window in use gets a new preview at most this often (ms; RANGES)
     "ShowAdvanced": False,  # Settings shows its Advanced options
     "AutoRestore": True,    # Auto-restore Layout: a window its app moves right after startup put it back is put back again
     "SettleMs": 1000,       # ... for this long after (ms; RANGES)
 }
 SETTLE_MIN_MS, SETTLE_MAX_MS, SETTLE_STEP_MS = 500, 3000, 500
-PREVIEW_MIN_MS, PREVIEW_MAX_MS, PREVIEW_STEP_MS = 500, 5000, 500
 # a slider's setting -> (lowest, highest, step) in ms
-RANGES = {"SettleMs": (SETTLE_MIN_MS, SETTLE_MAX_MS, SETTLE_STEP_MS),
-          "PreviewMs": (PREVIEW_MIN_MS, PREVIEW_MAX_MS, PREVIEW_STEP_MS)}
+RANGES = {"SettleMs": (SETTLE_MIN_MS, SETTLE_MAX_MS, SETTLE_STEP_MS)}
 
 
 def stepped(key: str) -> int:
