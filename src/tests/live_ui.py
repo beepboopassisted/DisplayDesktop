@@ -1258,6 +1258,57 @@ def main() -> int:
             pump(50)
             check(recovered == [1] and dlg.hwnd, "Recovery opens the Recovery dialog; Settings stays open")
 
+            # Check For Updates: bottom row, left; Close on its right (also after Show Advanced resizes)
+            from src import update as UPD
+            from src import __version__ as VER
+            upd_btn, close_btn = ctl[SW.ID_UPDATE], ctl[SW.IDOK]
+
+            def same_row():
+                u, c = N.get_window_rect(upd_btn), N.get_window_rect(close_btn)
+                left = N.get_window_rect(dlg.hwnd)[0]
+                return u[1] == c[1] and u[3] == c[3] and u[2] < c[0] and u[0] - left < c[0] - left, (u, c)
+            ok, where = same_row()
+            check(ok and N.get_title(upd_btn) == "Check For Updates" and N.is_window_visible(upd_btn),
+                  f"Check For Updates on Close's row, left of it ({where})")
+            for _ in range(2):
+                G.SendMessageW(ctl[SW.ID_ADVANCED], BM_CLICK, 0, None)
+                pump(50)
+                ok, where = same_row()
+                check(ok, f"still on Close's row after Show Advanced toggles ({where})")
+            from src import update_window as UW
+            shell = []
+            patch_shell = mock.patch.object(UW, "_ShellExecuteW", side_effect=lambda *a: shell.append(a[2]))
+            patch_shell.start()
+            try:
+                for latest, want, can in ((VER, f"You are on the latest: {VER}", False),
+                                          ("99.0.0", "A newer version is available: 99.0.0", True),
+                                          ("0.0.1", f"Your version ({VER}) is newer than the latest version (0.0.1).", True),
+                                          (OSError("no network"), "Couldn't check for updates: no network", False)):
+                    def fake(latest=latest):
+                        if isinstance(latest, BaseException):
+                            raise latest
+                        return UPD.Latest(latest, "https://github.com/beepboopassisted/DisplayDesktop/releases/x.zip")
+                    with mock.patch.object(UPD, "fetch", fake):
+                        G.SendMessageW(upd_btn, BM_CLICK, 0, None)
+                        pump_until(lambda: UW.UpdateWindow.current is not None and UW.UpdateWindow.current.checked.is_set(), 5)
+                        uw = UW.UpdateWindow.current
+                        pump(50)
+                        dl = uw._controls[UW.ID_DOWNLOAD]
+                        enabled = bool(ctypes.windll.user32.IsWindowEnabled(dl))
+                        check(uw.text().startswith(want) and enabled == can and N.get_title(dl) == "Download Latest",
+                              f"Check For Updates, latest {latest}: {uw.text()!r}, Download Latest "
+                              f"{'enabled' if enabled else 'greyed'}")
+                        if can:
+                            G.SendMessageW(dl, BM_CLICK, 0, None)
+                            pump(50)
+                            check(shell[-1:] == ["https://github.com/beepboopassisted/DisplayDesktop/releases/x.zip"],
+                                  "Download Latest opens the release's zip")
+                        G.SendMessageW(uw._controls[SW.IDOK], BM_CLICK, 0, None)
+                        pump(50)
+                        check(UW.UpdateWindow.current is None and dlg.hwnd, "Close closes it; Settings stays open")
+            finally:
+                patch_shell.stop()
+
             # Settings Folder: temp folders and a throw-away registry key (the real data stays put)
             DF = SW.datafolder
             ftmp = tempfile.mkdtemp(prefix="dd-folder-ui-")
