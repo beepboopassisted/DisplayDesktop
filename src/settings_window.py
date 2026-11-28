@@ -62,6 +62,8 @@ ID_AUTO_RESTORE, ID_SETTLE_HINT, ID_SETTLE, ID_SETTLE_VALUE = 125, 126, 127, 128
 SETTLE_VALUE_W = 40  # a slider's time, on its right
 SETTLE_EXTRA = 18 + 2 + 28  # the hint and the slider under the option rows, in layout units
 SLIDERS = {ID_SETTLE: (ID_SETTLE_VALUE, "SettleMs")}  # slider -> (its time, its setting)
+ID_UPDATE = 131  # Check For Updates (bottom row, left; Close on its right): update_window.UpdateWindow
+UPDATE_W = 128
 ICC_BAR_CLASSES = 0x0004  # the trackbar (slider)
 TBS_AUTOTICKS, TBM_GETPOS, TBM_SETPOS, TBM_SETRANGE = 0x0001, 0x0400, 0x0405, 0x0406
 TBM_SETPAGESIZE, TBM_SETLINESIZE, WM_HSCROLL = 0x0415, 0x0417, 0x0114
@@ -435,6 +437,9 @@ class SettingsWindow(G.Window):
             G.SendMessageW(self._controls[ID_CONSOLE], BM_SETCHECK, 1 if console.is_open() else 0, None)
             self._add("BUTTON", L.t("settings.recovery"), WS_TABSTOP | (0 if on_recovery else WS_DISABLED),
                       ID_RECOVERY, right - s(RECOVERY_W), s(cy), s(RECOVERY_W), s(28), font)
+            # Check For Updates (left) and Close (right) on the bottom row
+            self._add("BUTTON", L.t("settings.update"), WS_TABSTOP, ID_UPDATE,
+                      s(16), ch - s(14 + 28), s(UPDATE_W), s(28), font)
             self._add("BUTTON", L.t("settings.close"), WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK,
                       cw - s(16 + 88), ch - s(14 + 28), s(88), s(28), font)
         finally:
@@ -488,6 +493,9 @@ class SettingsWindow(G.Window):
             G.SetWindowPos(self.hwnd, 0, x, y, w, h, N.SWP_NOZORDER | N.SWP_NOACTIVATE)
         G.SetWindowPos(self._controls[IDOK], 0, cw - self._s(16 + 88), ch - self._s(14 + 28), 0, 0,
                        N.SWP_NOZORDER | N.SWP_NOACTIVATE | SWP_NOSIZE)
+        if ID_UPDATE in self._controls:
+            G.SetWindowPos(self._controls[ID_UPDATE], 0, self._s(16), ch - self._s(14 + 28), 0, 0,
+                           N.SWP_NOZORDER | N.SWP_NOACTIVATE | SWP_NOSIZE)
         G.InvalidateRect(self.hwnd, None, True)
 
     def _set_advanced(self, on: bool) -> bool:
@@ -760,6 +768,16 @@ class SettingsWindow(G.Window):
             self._on_settle(settings.settle_ms())
         console.log(f"Auto-restore Layout: {ms / 1000:.1f} s.")
 
+    def check_for_updates(self, fetch=None, can_update=None):
+        """Check For Updates: the dialog that asks GitHub for the latest release (its module and the
+        network ones load on this first click only). `fetch`, `can_update`: tests give their own."""
+        from .update_window import UpdateWindow
+        try:
+            return UpdateWindow.show(self._icon, self.hwnd, fetch, can_update)
+        except OSError as exc:
+            console.log(f"Check For Updates could not open: {exc}")
+            return None
+
     @staticmethod
     def _set_restore_apps(on: bool) -> bool:
         """After a Windows restart, the apps that were open start again (DesktopManager.relaunch_apps)."""
@@ -809,6 +827,8 @@ class SettingsWindow(G.Window):
                 self.toggle_key_shown()
             elif cid in (IDOK, IDCANCEL):
                 self.close()
+            elif cid == ID_UPDATE:
+                self.check_for_updates()
             elif cid == ID_RECOVERY and self._on_recovery is not None:
                 self._on_recovery()  # the Recovery dialog; this stays open
             elif cid == ID_FOLDER:

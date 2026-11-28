@@ -330,6 +330,15 @@ class AppPlacesItsOwnWindows(Base):
         self.assertEqual(self.where()[0], (0, (600, 300, 1300, 800)))
         self.assertFalse(self.m._settling)
 
+    def test_after_the_user_switches_desktops_an_app_showing_its_window_gets_it_on_the_shown_desktop(self):
+        self.m.create_desktop_and_switch(self.DEV)  # the user: a new desktop, right after the start
+        shown = self.m._monitors[self.DEV].current
+        self.win.advance(100)
+        self.win.windows[self.new[0]].visible = True  # its app shows it again (it was hidden by the switch)
+        self.m.sync()
+        self.assertEqual(self.where()[0][0], shown, "adopted on the desktop shown, not put back")
+        self.assertTrue(self.win.windows[self.new[0]].visible)
+
     def test_a_window_moved_to_another_desktop_since_is_left_there(self):
         self.m.move_window_to_desktop(self.new[0], self.DEV, 2)
         self.m.sync()

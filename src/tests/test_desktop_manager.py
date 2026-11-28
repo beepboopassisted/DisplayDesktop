@@ -976,15 +976,15 @@ class SameNameWindows(Base):
     and windows of one program whose titles change (two browser windows): each is saved and comes
     back on its own, by count (the first to open takes the first one's place)."""
     TWIN = dict(exe=r"C:\Program Files\Other Browser\browser2.exe", cls="BrowserWindowClass2")
-    FF = dict(exe=r"C:\Program Files\Web Browser\browser.exe", cls="BrowserWindowClass")
+    WEB_BROWSER = dict(exe=r"C:\Program Files\Web Browser\browser.exe", cls="BrowserWindowClass")
     STORE = dict(exe=r"C:\Windows\System32\ApplicationFrameHost.exe", cls="ApplicationFrameWindow")
     TWIN_TITLE = "New Tab - Other Browser"
 
-    def open_all(self, twin_rects, ff_titles, ff_rects):
+    def open_all(self, twin_rects, web_titles, web_rects):
         twins = [self.win.add(self.TWIN_TITLE, 0, rect=r, **self.TWIN) for r in twin_rects]
-        ff1 = self.win.add(ff_titles[0], 0, rect=ff_rects[0], **self.FF)
-        ff2 = self.win.add(ff_titles[1], 1, rect=ff_rects[1], **self.FF)
-        return twins, ff1, ff2
+        web1 = self.win.add(web_titles[0], 0, rect=web_rects[0], **self.WEB_BROWSER)
+        web2 = self.win.add(web_titles[1], 1, rect=web_rects[1], **self.WEB_BROWSER)
+        return twins, web1, web2
 
     def where(self, m, h):
         for dev in (D1, D2):
@@ -1001,18 +1001,18 @@ class SameNameWindows(Base):
 
     def arrange_and_save(self):
         twin_rects = [(100, 100, 420, 600), (500, 100, 820, 600), (900, 100, 1220, 600)]
-        ff_rects = [(0, 0, 1200, 900), (2000, 50, 3200, 950)]
-        twins, ff1, ff2 = self.open_all(twin_rects, ["News - Web Browser", "Mail - Web Browser"],
-                                        ff_rects)
+        web_rects = [(0, 0, 1200, 900), (2000, 50, 3200, 950)]
+        twins, web1, web2 = self.open_all(twin_rects, ["News - Web Browser", "Mail - Web Browser"],
+                                        web_rects)
         m = self.manager()
         m.sync()
         m.create_desktop_and_switch(D1)
         m.create_desktop_and_switch(D1)  # D1 has desktops 1, 2, 3
         for i, c in enumerate(twins):
             m.move_window_to_desktop(c, D1, i)  # one of the look-alike windows on each desktop
-        m.move_window_to_desktop(ff1, D1, 1)
+        m.move_window_to_desktop(web1, D1, 1)
         m.create_desktop_and_switch(D2)
-        m.move_window_to_desktop(ff2, D2, 1)
+        m.move_window_to_desktop(web2, D2, 1)
         m.switch_to(D1, 0)
         m.switch_to(D2, 0)
         self.assertEqual(m.save_desktops(), 5, "all five windows are saved")
@@ -1021,8 +1021,8 @@ class SameNameWindows(Base):
         self.assertEqual(sorted(e["Desktop"] for e in saved if e["Class"] == "BrowserWindowClass2"),
                          [0, 1, 2], "three entries, one per look-alike window, although they look the same")
         self.assertEqual(sorted(e["Exe"] for e in saved if e["Class"] == "BrowserWindowClass"),
-                         [self.FF["exe"]] * 2)
-        return m, twin_rects, ff_rects
+                         [self.WEB_BROWSER["exe"]] * 2)
+        return m, twin_rects, web_rects
 
     def test_app_restart_keeps_every_window_on_its_desktop(self):
         m, _, _ = self.arrange_and_save()
@@ -1033,21 +1033,21 @@ class SameNameWindows(Base):
         self.assertEqual({h: self.where(m2, h) for h in self.win.windows}, before)
 
     def test_reboot_every_look_alike_and_browser_window_comes_back(self):
-        m, twin_rects, ff_rects = self.arrange_and_save()
+        m, twin_rects, web_rects = self.arrange_and_save()
         m2 = self.restart_after_reboot(m)
         # new HWNDs; the look-alike windows all open at one spot, the browser restores its windows
         # near where they were, with other pages (other titles)
         same_spot = [(300, 300, 620, 800)] * 3
-        twins, ff1, ff2 = self.open_all(same_spot, ["Weather - Web Browser", "Docs - Web Browser"],
+        twins, web1, web2 = self.open_all(same_spot, ["Weather - Web Browser", "Docs - Web Browser"],
                                         [(10, 10, 1210, 910), (2010, 60, 3210, 960)])
         m2.sync()
         self.assertEqual(sorted(self.where(m2, c) for c in twins), [(D1, 0), (D1, 1), (D1, 2)],
                          "one look-alike window back on each saved desktop")
         self.assertEqual(sorted(self.win.windows[c].rect for c in twins), sorted(twin_rects),
                          "each at one of the saved positions")
-        self.assertEqual(self.where(m2, ff1), (D1, 1))
-        self.assertEqual(self.where(m2, ff2), (D2, 1))
-        self.assertEqual(self.win.windows[ff1].rect, ff_rects[0])
+        self.assertEqual(self.where(m2, web1), (D1, 1))
+        self.assertEqual(self.where(m2, web2), (D2, 1))
+        self.assertEqual(self.win.windows[web1].rect, web_rects[0])
 
     def test_fourth_look_alike_window_is_not_placed(self):
         m, _, _ = self.arrange_and_save()
@@ -1266,15 +1266,15 @@ class LastKnownPlaces(Base):
         m2.sync()
         self.assertEqual(self.where(m2, b2), (D1, 0))
 
-    FF = dict(exe=r"C:\Program Files\Web Browser\browser.exe", cls="BrowserWindowClass")
+    WEB_BROWSER = dict(exe=r"C:\Program Files\Web Browser\browser.exe", cls="BrowserWindowClass")
 
     def test_crash_puts_identical_windows_back_each_on_its_own_desktop(self):
         # Two browser windows that look exactly alike (same title, same position) on two desktops,
         # and a third on the other display: only the window handle tells them apart
         same = (100, 100, 1500, 1000)
-        f1 = self.win.add("Web Browser", 0, rect=same, **self.FF)
-        f2 = self.win.add("Web Browser", 0, rect=same, **self.FF)
-        f3 = self.win.add("Web Browser", 1, rect=(2000, 100, 3400, 1000), **self.FF)
+        f1 = self.win.add("Web Browser", 0, rect=same, **self.WEB_BROWSER)
+        f2 = self.win.add("Web Browser", 0, rect=same, **self.WEB_BROWSER)
+        f3 = self.win.add("Web Browser", 1, rect=(2000, 100, 3400, 1000), **self.WEB_BROWSER)
         m = self.manager()
         m.sync()
         m.create_desktop_and_switch(D1)
@@ -1298,8 +1298,8 @@ class LastKnownPlaces(Base):
         # Before: browser A on display 1 (desktop 2), browser B on display 2 (desktop 2), A first.
         # After the reboot both have other titles: the first to open takes A's place, the second
         # B's, whichever display Windows opens them on (neither the display nor the title decides).
-        a = self.win.add("Inbox - Web Browser", 0, rect=(1000, 100, 1900, 900), **self.FF)
-        b = self.win.add("News - Web Browser", 1, rect=(2800, 100, 3700, 900), **self.FF)
+        a = self.win.add("Inbox - Web Browser", 0, rect=(1000, 100, 1900, 900), **self.WEB_BROWSER)
+        b = self.win.add("News - Web Browser", 1, rect=(2800, 100, 3700, 900), **self.WEB_BROWSER)
         m = self.manager()
         m.sync()
         m.create_desktop_and_switch(D1)
@@ -1322,7 +1322,7 @@ class LastKnownPlaces(Base):
             opened = [("B", 1, (1450, 100, 2450, 900)), ("A", 0, (900, 100, 1800, 900))]
             made = []
             for name, mon, rect in (opened if b_first else opened[::-1]):
-                made.append(self.win.add(name + " page - Web Browser", mon, rect=rect, **self.FF))
+                made.append(self.win.add(name + " page - Web Browser", mon, rect=rect, **self.WEB_BROWSER))
             m2.sync()
             first, second = made
             self.assertEqual(self.where(m2, first), (D1, 1), f"the first to open: A's place (B first: {b_first})")
@@ -1383,7 +1383,7 @@ class BrowsersByCount(Base):
     """Several windows of one browser after a reboot: new handles, other pages, all reopened at one
     spot. Matched by count, never by title: the browser's first window to open takes the place of
     the one first seen last time, the second the second's; one with no place left stays put."""
-    FF = dict(exe=r"C:\Program Files\Web Browser\browser.exe", cls="BrowserWindowClass")
+    WEB_BROWSER = dict(exe=r"C:\Program Files\Web Browser\browser.exe", cls="BrowserWindowClass")
 
     def where(self, m, h):
         for dev in (D1, D2):
@@ -1396,7 +1396,7 @@ class BrowsersByCount(Base):
         """before: {title: (monitor index, desktop)}. Returns a manager right after the reboot."""
         m = self.manager()
         made = {t: self.win.add(t, mon, rect=((100, 100, 1500, 1000) if mon == 0 else (2000, 100, 3400, 1000)),
-                                **self.FF) for t, (mon, _) in before.items()}
+                                **self.WEB_BROWSER) for t, (mon, _) in before.items()}
         m.sync()
         for dev in (D1, D2):
             while len(m.desktops_of(dev)) < 2:
@@ -1431,11 +1431,11 @@ class BrowsersByCount(Base):
             self.tearDown()  # a fresh start for each order (the last one is cleaned up as usual)
             self.setUp()
             m2 = self.arrange_and_reboot(self.BEFORE)
-            made = [self.win.add(t, 0, rect=(300, 300, 1200, 900), **self.FF) for t in order]
+            made = [self.win.add(t, 0, rect=(300, 300, 1200, 900), **self.WEB_BROWSER) for t in order]
             m2.sync()
             got = [self.where(m2, h) for h in made]
             self.assertEqual(got, [(D1, 0), (D1, 1), (D2, 1), (D2, 0)], f"opened in the order {order}")
-            extra = self.win.add("Chat - Web Browser", 0, rect=(300, 300, 1200, 900), **self.FF)
+            extra = self.win.add("Chat - Web Browser", 0, rect=(300, 300, 1200, 900), **self.WEB_BROWSER)
             m2.sync()
             self.assertEqual(self.where(m2, extra), (D1, 0), "a fifth window: no place left, stays where it opened")
             self.assertTrue(self.visible(extra))
@@ -1445,9 +1445,9 @@ class BrowsersByCount(Base):
         # Webmail's window opens second: it takes the second place (Docs'), not Webmail's
         m2 = self.arrange_and_reboot({"Inbox - Webmail - Web Browser": (0, 1),
                                       "Notes - Pine Docs - Web Browser": (1, 1)})
-        docs = self.win.add("Notes - Pine Docs - Web Browser", 0, rect=(300, 300, 1200, 900), **self.FF)
+        docs = self.win.add("Notes - Pine Docs - Web Browser", 0, rect=(300, 300, 1200, 900), **self.WEB_BROWSER)
         m2.sync()
-        webmail = self.win.add("Inbox - Webmail - Web Browser", 0, rect=(300, 300, 1200, 900), **self.FF)
+        webmail = self.win.add("Inbox - Webmail - Web Browser", 0, rect=(300, 300, 1200, 900), **self.WEB_BROWSER)
         m2.sync()
         self.assertEqual(self.where(m2, docs), (D1, 1), "the first to open: the first place")
         self.assertEqual(self.where(m2, webmail), (D2, 1), "the second: the second place")

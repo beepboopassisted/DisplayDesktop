@@ -1641,6 +1641,10 @@ class DesktopManager:
         the user's choice, so the last shown desktop stays as it was."""
         w = self._win
         st.pending_show = -1  # a switch (by the user or ours) replaces the saved desktop to show
+        if remember:
+            # The user switches desktops: from now on a window its app shows again is the app's or the
+            # user's doing (adopted on the desktop shown), never put back by Auto-restore Layout
+            self._settling.clear()
         if st.current == target:
             if remember:
                 self._remember_shown(st)

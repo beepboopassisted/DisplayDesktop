@@ -366,10 +366,11 @@ class _ReportDialog(_Dialog):
 
     def _free_fonts(self) -> None:
         super()._free_fonts()
-        for name in ("_bold", "_folder_font"):
-            if getattr(self, name, 0):
-                G.DeleteObject(getattr(self, name))
-                setattr(self, name, 0)
+        # (only the folder icon font is this dialog's own: `_bold` is G.font's, cached for the whole process
+        # and shared with Settings' link and every later dialog: never deleted)
+        if getattr(self, "_folder_font", 0):
+            G.DeleteObject(self._folder_font)
+            self._folder_font = 0
 
 
 class RecoveryWindow(_ReportDialog):
