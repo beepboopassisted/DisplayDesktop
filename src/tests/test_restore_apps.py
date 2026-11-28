@@ -253,6 +253,102 @@ class Relaunch(Base):
         self.assertEqual(self.win.windows[b].rect, (100, 100, 900, 700), "its last known place")
 
 
+class AppPlacesItsOwnWindows(Base):
+    """A browser restoring its own session moves its windows (and shows them) a moment after they open,
+    after DisplayDesktop put them back: they are put back again, so every one of them ends in its place,
+    not only the first ones."""
+    DEV = r"\\.\DISPLAY1"
+    RECTS = [(100, 100, 700, 600), (200, 150, 800, 650), (300, 200, 900, 700)]
+    SETTLE = None
+
+    def setUp(self):
+        super().setUp()
+        hs = [self.open(f"Page {i}", self.alpha, 101, cls="BrowserWindowClass", rect=r)
+              for i, r in enumerate(self.RECTS)]
+        m = self.manager(restore_apps=False)
+        m.sync()
+        self.win.advance(STARTUP_GRACE_MS + 1)
+        m.sync()
+        for _ in range(2):
+            m.create_desktop_and_switch(self.DEV)
+        m.switch_to(self.DEV, 0)
+        m.move_window_to_desktop(hs[1], self.DEV, 1)
+        m.move_window_to_desktop(hs[2], self.DEV, 2)
+        m.sync()
+        m.snapshot()
+        m.restore_all()
+        self.win.reboot()
+        self.m = self.manager(restore_apps=False)
+        if self.SETTLE is not None:
+            self.m.settle_ms = self.SETTLE  # (Auto-restore Layout's time from the settings)
+        self.m.sync()
+        self.new = [self.win.add(f"Page {i}", 0, exe=self.alpha, cls="BrowserWindowClass", rect=(50, 50, 500, 500))
+                    for i in range(3)]
+        self.m.sync()
+        self.assertEqual(self.where(), [(i, r) for i, r in enumerate(self.RECTS)], "put back as they open")
+
+    def where(self):
+        out = []
+        for h in self.new:
+            at = self.m._locate(h)
+            out.append((at[1] if at else None, self.win.windows[h].rect))
+        return out
+
+    def app_restores_its_session(self, shift=0):
+        """The app puts each window where its own session had it, and shows them all."""
+        for i, h in enumerate(self.new):
+            self.win.windows[h].rect = (600 + 10 * i + shift, 300, 1300 + 10 * i + shift, 800)
+            self.win.windows[h].visible = True
+
+    def test_moved_and_shown_by_the_app_right_after_they_are_put_back_again(self):
+        self.win.advance(500)
+        self.app_restores_its_session()
+        self.m.sync()
+        self.assertEqual(self.where(), [(0, self.RECTS[0]), (1, self.RECTS[1]), (2, self.RECTS[2])])
+        self.assertEqual([self.win.windows[h].visible for h in self.new], [True, False, False],
+                         "the ones on other desktops hidden again")
+
+    def test_not_after_the_settle_time(self):
+        self.win.advance(self.m.settle_ms + 1)
+        self.app_restores_its_session()
+        self.m.sync()
+        self.assertEqual(self.where()[0], (0, (600, 300, 1300, 800)), "moved later: left where it is")
+
+    def test_at_most_settle_tries_times(self):
+        for n in range(DM.SETTLE_TRIES + 1):
+            self.win.advance(100)
+            self.app_restores_its_session(shift=n)
+            self.m.sync()
+        self.assertEqual(self.where()[0], (0, (600 + DM.SETTLE_TRIES, 300, 1300 + DM.SETTLE_TRIES, 800)),
+                         "an app that keeps moving it wins: no endless fight")
+
+    def test_auto_restore_layout_off_leaves_them_where_the_app_puts_them(self):
+        self.m.settle_ms = 0
+        self.win.advance(100)
+        self.app_restores_its_session()
+        self.m.sync()
+        self.assertEqual(self.where()[0], (0, (600, 300, 1300, 800)))
+        self.assertFalse(self.m._settling)
+
+    def test_a_window_moved_to_another_desktop_since_is_left_there(self):
+        self.m.move_window_to_desktop(self.new[0], self.DEV, 2)
+        self.m.sync()
+        self.win.advance(100)
+        self.m.sync()
+        self.assertEqual(self.where()[0][0], 2)
+
+
+class AppPlacesItsOwnWindowsSlowly(AppPlacesItsOwnWindows):
+    """The longest time from the settings: a window its app moves 2.5 s after its placement is still put back."""
+    SETTLE = 3000
+
+    def test_still_put_back_after_two_and_a_half_seconds(self):
+        self.win.advance(2500)
+        self.app_restores_its_session()
+        self.m.sync()
+        self.assertEqual(self.where(), [(0, self.RECTS[0]), (1, self.RECTS[1]), (2, self.RECTS[2])])
+
+
 class Setting(unittest.TestCase):
     def setUp(self):
         from src import settings
@@ -278,7 +374,7 @@ class Setting(unittest.TestCase):
     def test_the_checkbox_is_the_third_option_row(self):
         from src import settings_window as SW
         from src import strings as L
-        self.assertEqual(SW.OPTION_ROWS, 5)
+        self.assertEqual(SW.OPTION_ROWS, 6)
         self.assertEqual(L.t("settings.restoreApps"), "Restore Applications On Restart")
         import inspect
         src = inspect.getsource(SW.SettingsWindow.__init__)

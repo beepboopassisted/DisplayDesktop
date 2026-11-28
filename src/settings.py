@@ -15,15 +15,40 @@ from . import paths
 from .paths import SETTINGS_FILE, data_dir, write_json
 
 FILE = SETTINGS_FILE
-DEFAULTS: dict[str, bool | str] = {
+DEFAULTS: dict[str, bool | int | str] = {
     "ShowConsole": False,  # the console viewer opens at start
     "StartMenu": False,    # Add To Start Menu: the entry is added (and kept current) at start
     "UseGpu": True,        # Use GPU Acceleration: each monitor's slide runs on the GPU that drives it
     "RestoreApps": False,   # Restore Applications On Restart: after a Windows restart, apps that were open start again
-    "NoPreviews": False,    # Disable Overview previews: no window captures; hidden windows show as icons
+    "Previews": True,       # Enable Overview Previews (off: no window captures; hidden windows show as icons)
+    "PreviewMs": 2500,      # ... on: a window in use gets a new preview at most this often (ms; RANGES)
     "ShowAdvanced": False,  # Settings shows its Advanced options
+    "AutoRestore": True,    # Auto-restore Layout: a window its app moves right after startup put it back is put back again
+    "SettleMs": 1000,       # ... for this long after (ms; RANGES)
 }
-_known: dict[str, bool | str] | None = None  # the stored values last read or written (None: not yet)
+SETTLE_MIN_MS, SETTLE_MAX_MS, SETTLE_STEP_MS = 500, 3000, 500
+PREVIEW_MIN_MS, PREVIEW_MAX_MS, PREVIEW_STEP_MS = 500, 5000, 500
+# a slider's setting -> (lowest, highest, step) in ms
+RANGES = {"SettleMs": (SETTLE_MIN_MS, SETTLE_MAX_MS, SETTLE_STEP_MS),
+          "PreviewMs": (PREVIEW_MIN_MS, PREVIEW_MAX_MS, PREVIEW_STEP_MS)}
+
+
+def stepped(key: str) -> int:
+    """A slider's time in ms; one off its steps (or of another type) counts as the default."""
+    ms = get(key)
+    lo, hi, step = RANGES[key]
+    return ms if type(ms) is int and lo <= ms <= hi and ms % step == 0 else DEFAULTS[key]
+
+
+def settle_ms() -> int:
+    """Auto-restore Layout's time in ms (0: off)."""
+    return settle_ms_stored() if get("AutoRestore") else 0
+
+
+def settle_ms_stored() -> int:
+    """Auto-restore Layout's slider time in ms, on or off."""
+    return stepped("SettleMs")
+_known: dict[str, bool | int | str] | None = None  # the stored values last read or written (None: not yet)
 _dirty = False  # _known has a change not written yet
 _read_failed = False  # the last read could not be made (held, offline): retried through paths.retry_due
 
@@ -32,7 +57,7 @@ def _path() -> str:
     return os.path.join(data_dir(), FILE)
 
 
-def _stored() -> dict[str, bool | str] | None:
+def _stored() -> dict[str, bool | int | str] | None:
     """The stored values; None when the file can't be read now and nothing is known (never written
     back as if empty: that would erase the file's settings)."""
     global _known, _read_failed
@@ -73,14 +98,15 @@ def readable() -> bool:
     return _stored() is not None
 
 
-def get(key: str) -> bool | str:
+def get(key: str) -> bool | int | str:
     data = _stored() or {}
     return {**data, **_pending}.get(key, DEFAULTS[key])  # (a change not merged in yet wins)
 
 
-def set(key: str, value: bool | str) -> None:  # noqa: A001 - settings.set reads naturally
+def set(key: str, value: bool | int | str) -> None:  # noqa: A001 - settings.set reads naturally
     global _known, _dirty
-    value = bool(value) if isinstance(DEFAULTS[key], bool) else str(value)
+    default = DEFAULTS[key]
+    value = bool(value) if isinstance(default, bool) else int(value) if isinstance(default, int) else str(value)
     data = _stored()
     if data is None:
         _pending[key] = value  # merged into the file's settings once it can be read (flush)
@@ -93,7 +119,7 @@ def set(key: str, value: bool | str) -> None:  # noqa: A001 - settings.set reads
     _write_known()
 
 
-_pending: dict[str, bool | str] = {}  # changes made while the file could not be read (nothing known)
+_pending: dict[str, bool | int | str] = {}  # changes made while the file could not be read (nothing known)
 
 
 def _write_known() -> None:

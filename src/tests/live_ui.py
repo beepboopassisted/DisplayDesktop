@@ -632,7 +632,7 @@ def main() -> int:
         pump_until(lambda: anim.active_count == 0, 2)
         check(mgr.snapshots.get(three) is not None, "snapshot of the hidden window exists for the overview")
 
-        # Disable Overview previews: freed at once, nothing captured (background or switch); on again: back
+        # Enable Overview Previews unchecked: freed at once, nothing captured (background or switch); on again: back
         mgr.set_previews(False)
         check(mgr.snapshots.get(three) is None and not mgr.snapshots._shots, "previews off: every preview freed")
         spied = []
@@ -1159,15 +1159,18 @@ def main() -> int:
             pump(50)
             check(calls[-1:] == [("gpu", True)] and dlg.checked(SW.ID_GPU), "and back on")
             rows = [N.get_window_rect(ctl[c]) for c in (SW.ID_STARTUP, SW.ID_START_MENU, SW.ID_RESTORE_APPS, SW.ID_GPU,
-                                                        SW.ID_NO_PREVIEWS)]
+                                                        SW.ID_PREVIEWS, SW.ID_AUTO_RESTORE)]
+            pv_bar = N.get_window_rect(ctl[SW.ID_PREVIEW_MS])
             check(N.get_title(ctl[SW.ID_RESTORE_APPS]) == "Restore Applications On Restart"
-                  and N.get_title(ctl[SW.ID_NO_PREVIEWS]) == "Disable Overview Previews (Less Compute)"
+                  and N.get_title(ctl[SW.ID_PREVIEWS]) == "Enable Overview Previews"
                   and all(r[0] == rows[0][0] for r in rows) and all(a[3] <= b[1] for a, b in zip(rows, rows[1:]))
+                  and rows[-2][3] <= pv_bar[1] and pv_bar[3] <= rows[-1][1]
                   and rows[-1][3] <= N.get_window_rect(ctl[SW.ID_ADVANCED])[1],
                   f"option rows: ..., Add To Start Menu, Restore Applications On Restart, Use GPU Acceleration, "
-                  f"Disable Overview Previews (Less Compute) ({rows})")
+                  f"Enable Overview Previews (its slider under it), Auto-restore Layout ({rows}, slider {pv_bar})")
             next_in_z = N._f(N.user32, "GetWindow", N.H, N.H, ctypes.c_uint)  # GW_HWNDNEXT 2: the tab order
-            wanted = (SW.ID_STARTUP, SW.ID_START_MENU, SW.ID_RESTORE_APPS, SW.ID_GPU, SW.ID_NO_PREVIEWS, SW.ID_ADVANCED)
+            wanted = (SW.ID_STARTUP, SW.ID_START_MENU, SW.ID_RESTORE_APPS, SW.ID_GPU, SW.ID_PREVIEWS, SW.ID_PREVIEW_MS,
+                      SW.ID_AUTO_RESTORE, SW.ID_SETTLE, SW.ID_ADVANCED)
             by_hwnd = {ctl[c]: c for c in wanted}
             tab, h = [], ctl[SW.ID_STARTUP]
             while h and len(tab) < len(wanted):
@@ -1175,26 +1178,47 @@ def main() -> int:
                     tab.append(by_hwnd[h])
                 h = next_in_z(h, 2)
             check(tuple(tab) == wanted, f"tab order follows the rows, then Show Advanced ({tab})")
-            np = ctl[SW.ID_NO_PREVIEWS]
+            np = ctl[SW.ID_PREVIEWS]
             np_rc = N.get_window_rect(np)
             ideal = SW._SIZE()
             G.SendMessageW(np, 0x1601, 0, ctypes.addressof(ideal))  # BCM_GETIDEALSIZE: box + text on one line
             check(all(r[3] - r[1] == rows[0][3] - rows[0][1] for r in rows)
-                  and len({b[1] - a[1] for a, b in zip(rows, rows[1:])}) == 1
                   and 0 < ideal.cx <= np_rc[2] - np_rc[0],
-                  f"Disable Overview previews: one row like the others, its label fits "
+                  f"Enable Overview Previews: one row like the others, its label fits "
                   f"(ideal {ideal.cx} px, row {np_rc}, one row {rows[0]})")
             dlg._on_previews = lambda on: calls.append(("previews", on))
-            check(dlg.checked(SW.ID_NO_PREVIEWS), "Disable Overview previews shows its setting (on)")
+            check(dlg.checked(SW.ID_PREVIEWS), "Enable Overview Previews shows its setting (on)")
             set_setting.reset_mock()
             G.SendMessageW(np, BM_CLICK, 0, None)
             pump(50)
-            check(not dlg.checked(SW.ID_NO_PREVIEWS) and set_setting.call_args_list == [mock.call("NoPreviews", False)]
-                  and calls[-1:] == [("previews", True)], "click Disable Overview previews: off, previews on at once")
+            check(not dlg.checked(SW.ID_PREVIEWS) and set_setting.call_args_list == [mock.call("Previews", False)]
+                  and calls[-1:] == [("previews", False)], "click Enable Overview Previews: off, previews off at once")
             G.SendMessageW(np, BM_CLICK, 0, None)
             pump(50)
-            check(dlg.checked(SW.ID_NO_PREVIEWS) and set_setting.call_args_list[-1] == mock.call("NoPreviews", True)
-                  and calls[-1:] == [("previews", False)], "and back on: previews off at once")
+            check(dlg.checked(SW.ID_PREVIEWS) and set_setting.call_args_list[-1] == mock.call("Previews", True)
+                  and calls[-1:] == [("previews", True)], "and on again: previews on at once")
+            pstore = {"Previews": True, "PreviewMs": 2500}
+            ptold = []
+            dlg._on_preview_ms = ptold.append
+            pbar, pval = ctl[SW.ID_PREVIEW_MS], ctl[SW.ID_PREVIEW_VALUE]
+            with mock.patch.object(SW.settings, "get", side_effect=lambda k: pstore.get(k, True)), \
+                    mock.patch.object(SW.settings, "set", side_effect=pstore.__setitem__):
+                dlg._show_sliders()
+                check(N.get_class(pbar) == "msctls_trackbar32" and N.get_title(pval) == "2.5 s"
+                      and G.SendMessageW(pbar, SW.TBM_GETPOS, 0, None) == 5 and ctypes.windll.user32.IsWindowEnabled(pbar),
+                      "previews slider at 2.5 s (default), usable while previews are on")
+                G.SendMessageW(pbar, 0x0100, 0x23, 0)  # WM_KEYDOWN End
+                pump(50)
+                check(pstore["PreviewMs"] == 5000 and ptold[-1:] == [5000] and N.get_title(pval) == "5.0 s",
+                      "previews slider to its end: 5.0 s, used at once")
+                G.SendMessageW(pbar, 0x0100, 0x24, 0)  # Home
+                pump(50)
+                check(pstore["PreviewMs"] == 500 and N.get_title(pval) == "0.5 s", "to its start: 0.5 s")
+                G.SendMessageW(np, SW.BM_SETCHECK, 1, None)  # (shows on, like pstore)
+                G.SendMessageW(np, BM_CLICK, 0, None)  # -> off
+                pump(50)
+                check(not ctypes.windll.user32.IsWindowEnabled(pbar) and not ctypes.windll.user32.IsWindowEnabled(pval),
+                      "previews off: their slider greyed")
             check(dlg.checked(SW.ID_RESTORE_APPS), "Restore Applications On Restart shows its setting (on)")
             set_setting.reset_mock()
             G.SendMessageW(ctl[SW.ID_RESTORE_APPS], BM_CLICK, 0, None)
@@ -1205,6 +1229,42 @@ def main() -> int:
             pump(50)
             check(dlg.checked(SW.ID_RESTORE_APPS) and set_setting.call_args_list[-1] == mock.call("RestoreApps", True),
                   "and back on")
+            # Auto-restore Layout: the last option row, its hint and slider under it (above Show Advanced)
+            ar, bar, val, hint = (ctl[c] for c in (SW.ID_AUTO_RESTORE, SW.ID_SETTLE, SW.ID_SETTLE_VALUE, SW.ID_SETTLE_HINT))
+            ar_rc, bar_rc, hint_rc = N.get_window_rect(ar), N.get_window_rect(bar), N.get_window_rect(hint)
+            enabled = ctypes.windll.user32.IsWindowEnabled
+            check(N.get_title(ar) == "Auto-restore Layout"
+                  and N.get_title(hint) == "(Increase For Slower Computers/Applications)"
+                  and ar_rc[3] <= hint_rc[1] and hint_rc[3] <= bar_rc[1]
+                  and bar_rc[3] <= N.get_window_rect(ctl[SW.ID_ADVANCED])[1]
+                  and N.get_class(bar) == "msctls_trackbar32" and N.get_title(val) == "1.0 s"
+                  and G.SendMessageW(bar, SW.TBM_GETPOS, 0, None) == 2,
+                  f"Auto-restore Layout, its hint, then its slider at 1.0 s (row {ar_rc}, hint {hint_rc}, slider {bar_rc})")
+            stored = {"AutoRestore": True, "SettleMs": 1000}
+            told = []
+            dlg._on_settle = told.append
+            with mock.patch.object(SW.settings, "get", side_effect=lambda k: stored.get(k, True)), \
+                    mock.patch.object(SW.settings, "set", side_effect=stored.__setitem__):
+                G.SendMessageW(ar, BM_CLICK, 0, None)
+                pump(50)
+                check(not dlg.checked(SW.ID_AUTO_RESTORE) and stored["AutoRestore"] is False and told == [0]
+                      and not enabled(bar) and not enabled(hint) and not enabled(val),
+                      "click Auto-restore Layout: off (no auto-restore), its hint and slider greyed")
+                G.SendMessageW(ar, BM_CLICK, 0, None)
+                pump(50)
+                check(dlg.checked(SW.ID_AUTO_RESTORE) and told == [0, 1000] and enabled(bar) and enabled(hint),
+                      "and back on, at its time")
+                G.SendMessageW(bar, 0x0100, 0x23, 0)  # WM_KEYDOWN End: the slider's notification path
+                pump(50)
+                check(stored["SettleMs"] == 3000 and told[-1] == 3000 and N.get_title(val) == "3.0 s",
+                      f"slider to its end: 3.0 s, stored and used at once ({told})")
+                G.SendMessageW(bar, 0x0100, 0x24, 0)  # Home
+                pump(50)
+                check(stored["SettleMs"] == 500 and told[-1] == 500 and N.get_title(val) == "0.5 s",
+                      "slider to its start: 0.5 s")
+                G.SendMessageW(bar, 0x0100, 0x27, 0)  # Right: one step
+                pump(50)
+                check(stored["SettleMs"] == 1000 and N.get_title(val) == "1.0 s", "one step right: 1.0 s (0.5 s steps)")
             check(not hasattr(SW, "ID_GPU_LIST") and not any(
                       N.get_class(h) == "ComboBox" for h in ctl.values() if h),
                   "no GPU selector (each monitor uses its own GPU)")

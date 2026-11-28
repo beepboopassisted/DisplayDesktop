@@ -32,9 +32,15 @@ STARTUP_GRACE_MS = 120_000
 MONITOR_ID_REFRESH_MS = 30_000
 SETUP_SETTLE_MS = 2000  # displays attached or detached: their setup's places apply once unchanged this long
 RELAUNCH_AFTER_MS = 5000  # Restore Applications On Restart: apps start again this long after DisplayDesktop does
+# Auto-restore Layout: a window put back at startup that its app moves or shows again right after (a
+# browser restoring its own session places its windows a moment after they open) is put back again:
+# for DesktopManager.settle_ms after its placement (the setting; SETTLE_MS by default), at most
+# SETTLE_TRIES times
+SETTLE_MS = 1000
+SETTLE_TRIES = 3
 CREATE_NEW_CONSOLE = 0x10  # (a console program gets a console of its own; windowed ones don't care)
 CAPTURE_BUDGET_MS = 50  # previews captured per switch at most this long (only windows without one)
-PREVIEW_FRESH_S = 5.0  # a window in use gets a new background preview at most this often
+PREVIEW_FRESH_S = 2.5  # a window in use gets a new background preview at most this often (default; the setting)
 PREVIEW_MAX_AGE_S = 60.0  # any shown window's preview is taken again in the background when older
 PREVIEW_RETRY_S = 60.0  # a window whose capture gave nothing is not tried again for this long
 SLIDE_HOLD_S = 0.6  # no background capture starts this long after a switch begins (its slide runs)
@@ -177,7 +183,8 @@ class DesktopManager:
         self._hidden: dict[int, None] = {}
         self._hidden_at: dict[int, float] = {}  # window -> perf_counter when we last hid it
         self._used_at: dict[int, float] = {}  # window -> time.monotonic() it was last seen in the foreground
-        self.previews = True  # window previews are taken (off: Disable Overview previews; see set_previews)
+        self.previews = True  # window previews are taken (off: Enable Overview Previews unchecked; see set_previews)
+        self.preview_fresh_s = PREVIEW_FRESH_S  # a window in use: a new preview at most this often (the setting's slider)
         self._persisted: set[int] = set()
         self._stale_journals: list[str] = []  # ours in folders moved away from (_drop_stale_journal)
         # ours in the default folder while the folder in use is offline (_write_fallback): only for the
@@ -216,6 +223,9 @@ class DesktopManager:
         # apps that were open start again, once, RELAUNCH_AFTER_MS after the start (_relaunch_apps)
         self.restore_apps = False
         self._relaunched = False
+        # window put back at startup -> [its entry, watched until (tick), its restored position then, re-placements]
+        self._settling: dict[int, list] = {}
+        self.settle_ms = SETTLE_MS  # Auto-restore Layout's time (the tray sets it from the settings; 0: off)
         self.log: Callable[[str], None] = lambda text: None  # (the tray: the console)
         # Events: switch_starting(device, old, new) before anything is hidden (animation screenshot);
         # desktop_switched(SwitchInfo) after a switch; edge_reached(device, direction) when there is
@@ -411,6 +421,51 @@ class DesktopManager:
                                     if self._goes_hidden(e, self._monitors.get(self._device_of_monitor_id(e.Display)))])
         for h, entry in pairs:
             self._place_entry(h, entry, hiding)
+        if store is self._places and self.settle_ms > 0 and self._in_startup_grace:
+            until = self._win.tick_count64() + self.settle_ms
+            for h, entry in pairs:
+                if self._locate(h) is not None:
+                    self._settling[h] = [entry, until, self._normal_rect(h), 0]
+
+    def _normal_rect(self, h: int) -> tuple | None:
+        w = self._win
+        with w.in_window_dpi_context(h):
+            wp = w.get_placement(h)
+        return wp.rcNormalPosition.tup() if wp is not None else None
+
+    def _resettle(self) -> None:
+        """Windows put back at startup whose app moves them or shows them again right after (a browser
+        restoring its own session places its windows a moment after they open; without this the
+        last of them stay where the app put them): put back again, until SETTLE_MS after their
+        placement, at most SETTLE_TRIES times. A window moved to another desktop or monitor since is
+        left as it is. Auto-restore Layout turned off (settle_ms 0): none any more."""
+        if self.settle_ms <= 0:
+            self._settling.clear()
+            return
+        w = self._win
+        now = w.tick_count64()
+        redo = []
+        for h, s in list(self._settling.items()):
+            entry, until, rect, tries = s
+            at = self._locate(h) if now <= until and w.is_window(h) else None
+            if at is None or at[0].device != self._device_of_monitor_id(entry.Display) \
+                    or at[1] != min(max(entry.Desktop, 0), MAX_DESKTOPS_PER_MONITOR - 1):
+                del self._settling[h]
+                continue
+            if (at[1] != at[0].current and w.is_window_visible(h)) or self._normal_rect(h) != rect:
+                if tries >= SETTLE_TRIES or w.is_hung(h):
+                    del self._settling[h]
+                else:
+                    redo.append((h, entry))
+        if not redo:
+            return
+        hiding = self._pass_hide_context()
+        self._journal_pass(hiding, [h for h, e in redo
+                                    if self._goes_hidden(e, self._monitors.get(self._device_of_monitor_id(e.Display)))])
+        for h, entry in redo:
+            self._place_entry(h, entry, hiding)
+            s = self._settling[h]
+            s[2], s[3] = self._normal_rect(h), s[3] + 1
 
     @staticmethod
     def _goes_hidden(entry: Entry, st: MonitorState | None) -> bool:
@@ -1078,7 +1133,7 @@ class DesktopManager:
                                and hidden_at.get(h, -1.0) < started)
 
     def set_previews(self, on: bool) -> None:
-        """Disable Overview previews (off): no window is captured any more (none in the background,
+        """Enable Overview Previews unchecked (off): no window is captured any more (none in the background,
         none in a switch) and the previews taken are freed at once; the Overview shows hidden windows
         as icons (visible ones keep their live thumbnails). On: they are taken again."""
         on = bool(on)
@@ -1092,7 +1147,7 @@ class DesktopManager:
     def _refresh_previews(self, is_window) -> None:
         """Keeps the previews of the shown desktops' windows current in the background, so a switch
         never waits on a capture: a window without one, one in use since its preview (at most every
-        PREVIEW_FRESH_S), and any preview older than PREVIEW_MAX_AGE_S. Nothing while they are off."""
+        preview_fresh_s), and any preview older than PREVIEW_MAX_AGE_S. Nothing while they are off."""
         self._collect_previews()
         for d in (self._used_at, self._hidden_at):
             for h in [h for h in d if not is_window(h)]:
@@ -1103,7 +1158,7 @@ class DesktopManager:
         fg = self._win.get_foreground()
         if fg:
             self._used_at[fg] = now
-        shots, wanted = self.snapshots, []
+        shots, wanted, fresh = self.snapshots, [], self.preview_fresh_s
         for st in self._monitors.values():
             for h in st.desktops[st.current]:
                 if h in self._hidden:
@@ -1113,7 +1168,7 @@ class DesktopManager:
                     if not shots.failed_recently(h, PREVIEW_RETRY_S):
                         wanted.append(h)
                 elif now - shot.at >= PREVIEW_MAX_AGE_S or \
-                        (self._used_at.get(h, 0.0) > shot.at and now - shot.at >= PREVIEW_FRESH_S):
+                        (self._used_at.get(h, 0.0) > shot.at and now - shot.at >= fresh):
                     wanted.append(h)
         shots.refresh(wanted)
 
@@ -1445,6 +1500,8 @@ class DesktopManager:
             fresh = [h for h in filter(vis, top_level) if h not in managed and h not in displaced
                      and not bound(h) and eligible(h)]
             self._restore(fresh, self._places)
+        if self._settling:
+            self._resettle()  # (before adoption below: a window its app showed on another desktop is put back, not adopted)
 
         self._handle_displaced()
 

@@ -2404,6 +2404,24 @@ class BackgroundPreviews(Base):
         m.sync()
         self.assertNotIn(used, self.shots.refreshed[-1], "a window in use: at most every PREVIEW_FRESH_S")
 
+    def test_a_window_in_use_is_refreshed_at_the_settings_interval(self):
+        used = self.win.add("Used")
+        m = self.manager()
+        m.sync()
+        shots = {used: self.shot(3.0)}
+        self.shots.get = shots.get
+        self.shots.failed_recently = lambda h, s: False
+        self.win.set_foreground(used)
+        m.preview_fresh_s = 4.5  # (the slider: 4.5 s)
+        m.sync()
+        self.assertNotIn(used, self.shots.refreshed[-1], "3 s old: not yet at 4.5 s")
+        m.preview_fresh_s = 2.5  # (the default)
+        shots[used] = self.shot(3.0)
+        self.win.set_foreground(0)
+        self.win.set_foreground(used)
+        m.sync()
+        self.assertIn(used, self.shots.refreshed[-1], "3 s old at 2.5 s: taken again")
+
     def test_hidden_windows_are_not_asked_for(self):
         a = self.win.add("A")
         m = self.manager()

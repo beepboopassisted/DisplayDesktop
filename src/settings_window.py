@@ -3,7 +3,8 @@ control; opens in the browser), Start With Windows, Add To Start Menu, Use GPU A
 monitor's animations on the GPU that drives it; greyed, unchecked, without any GPU), then Show
 Advanced (setting ShowAdvanced, off by default), which shows or hides the Advanced box: Settings
 Folder, Encrypt Settings, Show Console, and on its row the Recovery button (the tray opens the
-Recovery dialog, restore_window.py).
+Recovery dialog, restore_window.py). Auto-restore Layout is the last option row, its time on a slider
+under it.
 
 A plain Win32 window with standard checkboxes and a Close button. Every change applies at once.
 The controls are created inside an activation context for Common Controls 6 (the manifest built
@@ -55,14 +56,28 @@ OPTIONS_GAP = 8  # from the last option row to Show Advanced, in layout units
 # Remember Key, Show Console with Recovery, margin
 GROUP_HEIGHT = 14 + 54 + 28 + 10 + 24 + 6 + 28 + 6 + 28 + 10 + 28 + 14
 KEY_BTN_W = 72  # the key's Revert and Apply (narrower than 88: Remember Key shares their row)
+# Auto-restore Layout (setting AutoRestore; the last option row), under it its hint, then its time
+# (setting SettleMs: a slider in settings.SETTLE_STEP_MS steps) with the time shown on its right
+ID_AUTO_RESTORE, ID_SETTLE_HINT, ID_SETTLE, ID_SETTLE_VALUE = 125, 126, 127, 128
+SETTLE_VALUE_W = 40  # a slider's time, on its right
+SETTLE_EXTRA = 18 + 2 + 28  # the hint and the slider under the option rows, in layout units
+# Enable Overview Previews' slider (setting PreviewMs: how often a window in use gets a new preview)
+# and its time, on a row of its own under that option
+ID_PREVIEW_MS, ID_PREVIEW_VALUE = 129, 130
+PREVIEW_EXTRA = 28
+SLIDERS = {ID_SETTLE: (ID_SETTLE_VALUE, "SettleMs"), ID_PREVIEW_MS: (ID_PREVIEW_VALUE, "PreviewMs")}
+ICC_BAR_CLASSES = 0x0004  # the trackbar (slider)
+TBS_AUTOTICKS, TBM_GETPOS, TBM_SETPOS, TBM_SETRANGE = 0x0001, 0x0400, 0x0405, 0x0406
+TBM_SETPAGESIZE, TBM_SETLINESIZE, WM_HSCROLL = 0x0415, 0x0417, 0x0114
 IN_BOX = (ID_FOLDER_LABEL, ID_FOLDER, ID_BROWSE, ID_DEFAULT, ID_APPLY, ID_ENCRYPT, ID_CRYPT_STATUS, ID_KEY, ID_EYE,
           ID_KEY_REVERT, ID_KEY_APPLY, ID_REMEMBER, ID_CONSOLE, ID_RECOVERY)
 ES_PASSWORD, EM_SETPASSWORDCHAR, PASSWORD_CHAR = 0x0020, 0x00CC, 0x25CF  # ● like every login box
 EYE_SHOWN, EYE_HIDDEN = "", ""  # Segoe Fluent Icons / MDL2: View (eye), Hide (eye with a slash)
-OPTION_ROWS = 5  # checkboxes above the box: Start With Windows, Add To Start Menu, Restore Applications On
-# Restart, Use GPU Acceleration, Disable Overview previews (less compute)
+OPTION_ROWS = 6  # checkboxes above the box: Start With Windows, Add To Start Menu, Restore Applications On
+# Restart, Use GPU Acceleration, Enable Overview Previews (its slider below it: PREVIEW_EXTRA), Auto-restore
+# Layout (its hint and slider below it: SETTLE_EXTRA)
 ID_RESTORE_APPS = 123
-ID_NO_PREVIEWS = 124  # Disable Overview previews (less compute)
+ID_PREVIEWS = 124  # Enable Overview Previews (setting Previews)
 ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, EN_CHANGE = 0x0080, 0x0200, 0x0300
 MB_YESNO, MB_ICONQUESTION, MB_DEFBUTTON2, IDYES = 0x4, 0x20, 0x100, 6
 MB_YESNOCANCEL, MB_DEFBUTTON3, IDNO = 0x3, 0x200, 7
@@ -233,13 +248,16 @@ class SettingsWindow(G.Window):
              on_folder: Callable[[str], None] | None = None,
              on_encrypt: Callable[[str | None, bool, bool], bool] | None = None,
              on_remember: Callable[[bool], bool] | None = None,
-             on_previews: Callable[[bool], None] | None = None) -> "SettingsWindow | None":
+             on_previews: Callable[[bool], None] | None = None,
+             on_settle: Callable[[int], None] | None = None,
+             on_preview_ms: Callable[[int], None] | None = None) -> "SettingsWindow | None":
         """Opens the dialog, or brings the open one to the front. on_recovery runs for the Recovery
         button (opens the Recovery dialog); on_encrypt(key, on, remember) turns Encrypt Settings
         on (with that key, also a new key) or off and returns whether it worked; on_remember(on)
         remembers the key on this PC or forgets it and returns the resulting state; on_previews(on)
-        turns window previews on or off (Disable Overview previews). None (nothing opens) while
-        Windows reports no display."""
+        turns window previews on or off (Enable Overview Previews); on_settle(ms) gives the manager
+        Auto-restore Layout's time (0: off); on_preview_ms(ms) how often a window in use gets a new
+        preview. None (nothing opens) while Windows reports no display."""
         if cls.current is not None and cls.current.hwnd:
             G.ShowWindow(cls.current.hwnd, N.SW_SHOW)
             G.SetForegroundWindow(cls.current.hwnd)
@@ -247,7 +265,8 @@ class SettingsWindow(G.Window):
         scr = N.pick_screen(N.screens(), N.cursor_pos())
         if scr is None:
             return None
-        cls.current = cls(icon, on_recovery, scr, on_folder, on_encrypt, on_remember, on_previews)
+        cls.current = cls(icon, on_recovery, scr, on_folder, on_encrypt, on_remember, on_previews, on_settle,
+                          on_preview_ms)
         return cls.current
 
     @classmethod
@@ -257,15 +276,18 @@ class SettingsWindow(G.Window):
 
     def __init__(self, icon: int = 0, on_recovery: Callable[[], None] | None = None, scr: N.Screen | None = None,
                  on_folder: Callable[[str], None] | None = None, on_encrypt=None, on_remember=None,
-                 on_previews: Callable[[bool], None] | None = None):
+                 on_previews: Callable[[bool], None] | None = None, on_settle: Callable[[int], None] | None = None,
+                 on_preview_ms: Callable[[int], None] | None = None):
         super().__init__()
+        self._on_settle = on_settle  # Auto-restore Layout's time for the manager (0: off)
+        self._on_preview_ms = on_preview_ms  # how often a window in use gets a new preview (ms), for the manager
         scr = scr or N.pick_screen(N.screens(), N.cursor_pos())
         if scr is None:
             raise OSError("no display")
         self._on_recovery = on_recovery
         self._icon = icon
         self._on_encrypt, self._on_remember = on_encrypt, on_remember
-        self._on_previews = on_previews  # previews on/off for the manager (Disable Overview previews)
+        self._on_previews = on_previews  # previews on/off for the manager (Enable Overview Previews)
         self._key_shown = False  # the key box shows its text (the eye button), else dots
         self._closing = False  # close() is asking whether to apply the key typed
         self._box_key = ""  # the key in use the box was last set to show (refresh_options)
@@ -282,8 +304,9 @@ class SettingsWindow(G.Window):
             ID_START_MENU: self._set_start_menu,
             ID_CONSOLE: self._set_console,
             ID_GPU: self._set_gpu,
-            ID_NO_PREVIEWS: self._set_no_previews,
+            ID_PREVIEWS: self._set_previews,
             ID_RESTORE_APPS: self._set_restore_apps,
+            ID_AUTO_RESTORE: self._set_auto_restore,
             ID_ADVANCED: self._set_advanced,
             ID_ENCRYPT: self._set_encrypt,
             ID_REMEMBER: self._set_remember,
@@ -318,7 +341,7 @@ class SettingsWindow(G.Window):
         try:
             font = G.font(9 * TEXT_SCALE, dpi)
             # the version, as a link to the GitHub page (plain text if the link control is unavailable)
-            _InitCommonControlsEx(byref(_ICC(ctypes.sizeof(_ICC), ICC_LINK_CLASS)))
+            _InitCommonControlsEx(byref(_ICC(ctypes.sizeof(_ICC), ICC_LINK_CLASS | ICC_BAR_CLASSES)))
             version = f"DisplayDesktop {__version__}"
             bold = G.font(9 * TEXT_SCALE, dpi, bold=True)
             try:
@@ -346,16 +369,28 @@ class SettingsWindow(G.Window):
                     (ID_RESTORE_APPS, "settings.restoreApps", settings.get("RestoreApps"), 0),
                     (ID_GPU, "settings.gpu", settings.get("UseGpu") and self._has_gpu,
                      0 if self._has_gpu else WS_DISABLED),
-                    (ID_NO_PREVIEWS, "settings.noPreviews", settings.get("NoPreviews"), 0)]
-            for i, (cid, key, on, off) in enumerate(rows):
+                    (ID_PREVIEWS, "settings.previews", settings.get("Previews"), 0),
+                    (ID_AUTO_RESTORE, "settings.autoRestore", settings.get("AutoRestore"), 0)]
+            # each option row; under Enable Overview Previews its slider, under Auto-restore Layout its
+            # hint and slider (a slider's time on its right)
+            indent, right, y = s(36), cw - s(16), 42
+            for cid, key, on, off in rows:
                 self._add("BUTTON", L.t(key), WS_TABSTOP | BS_AUTOCHECKBOX | off, cid,
-                          s(16), s(42 + 28 * i), cw - s(32), s(24), font)
+                          s(16), s(y), cw - s(32), s(24), font)
                 G.SendMessageW(self._controls[cid], BM_SETCHECK, 1 if on else 0, None)
+                y += 28
+                if cid == ID_PREVIEWS:
+                    self._make_slider(ID_PREVIEW_MS, ID_PREVIEW_VALUE, "PreviewMs", indent, s(y), right, font)
+                    y += PREVIEW_EXTRA
+            self._add("STATIC", L.t("settings.settleHint"), 0, ID_SETTLE_HINT, indent, s(y), right - indent,
+                      s(18), font)
+            self._make_slider(ID_SETTLE, ID_SETTLE_VALUE, "SettleMs", indent, s(y + 18 + 2), right, font)
+            self._show_sliders()
             # Show Advanced, then the Advanced box it shows or hides: Settings Folder (Browse, Default,
             # Apply), Encrypt Settings, then Show Console with the Recovery button on its right. The box
             # itself (the dialog's colour inside a deep red BOX_BORDER_PX border) is painted by the
             # dialog (WM_ERASEBKGND).
-            gy = 42 + 28 * len(rows) + OPTIONS_GAP
+            gy = 42 + 28 * len(rows) + PREVIEW_EXTRA + SETTLE_EXTRA + OPTIONS_GAP
             self._add("BUTTON", L.t("settings.advanced"), WS_TABSTOP | BS_AUTOCHECKBOX, ID_ADVANCED,
                       s(16), s(gy), cw - s(32), s(24), font)
             G.SendMessageW(self._controls[ID_ADVANCED], BM_SETCHECK, 1 if advanced else 0, None)
@@ -439,7 +474,7 @@ class SettingsWindow(G.Window):
 
     def _client_height(self, advanced: bool) -> int:
         """Pixels: the option rows, Show Advanced, the Advanced box when shown, then Close."""
-        top = 42 + 28 * OPTION_ROWS + OPTIONS_GAP
+        top = 42 + 28 * OPTION_ROWS + PREVIEW_EXTRA + SETTLE_EXTRA + OPTIONS_GAP
         return self._s(top + (BOX_GAP + GROUP_HEIGHT if advanced else 24) + 14 + 28 + 14)
 
     def _outer(self, cw: int, ch: int) -> tuple[int, int]:
@@ -637,10 +672,12 @@ class SettingsWindow(G.Window):
         have been chosen)."""
         for cid, on in ((ID_START_MENU, settings.get("StartMenu")), (ID_CONSOLE, console.is_open()),
                         (ID_GPU, settings.get("UseGpu") and self._has_gpu),
-                        (ID_NO_PREVIEWS, settings.get("NoPreviews")),
-                        (ID_RESTORE_APPS, settings.get("RestoreApps"))):
+                        (ID_PREVIEWS, settings.get("Previews")),
+                        (ID_RESTORE_APPS, settings.get("RestoreApps")),
+                        (ID_AUTO_RESTORE, settings.get("AutoRestore"))):
             if cid in self._controls:
                 G.SendMessageW(self._controls[cid], BM_SETCHECK, 1 if on else 0, None)
+        self._show_sliders()
         if ID_ENCRYPT in self._controls:  # (a folder's own files, or a key typed in the popup)
             from . import crypto
             G.SendMessageW(self._controls[ID_ENCRYPT], BM_SETCHECK, 1 if crypto.enabled else 0, None)
@@ -678,14 +715,69 @@ class SettingsWindow(G.Window):
         console.log(f"Use GPU Acceleration: {'on' if on else 'off'} (animations run on {gpu.describe()}).")
         return on
 
-    def _set_no_previews(self, on: bool) -> bool:
-        """Disable Overview previews: no window captures (the tray's manager, at once); the Overview
-        shows windows on other desktops as icons."""
-        settings.set("NoPreviews", on)
+    def _set_previews(self, on: bool) -> bool:
+        """Enable Overview Previews: window captures (the tray's manager, at once); unchecked, the
+        Overview shows windows on other desktops as icons and nothing is captured."""
+        settings.set("Previews", on)
+        self._show_sliders()
         if self._on_previews is not None:
-            self._on_previews(not on)
-        console.log(f"Disable Overview Previews: {'on' if on else 'off'}.")
+            self._on_previews(on)
+        console.log(f"Enable Overview Previews: {'on' if on else 'off'}.")
         return on
+
+    def _make_slider(self, bar_id: int, value_id: int, key: str, x: int, y: int, right: int, font: int) -> None:
+        """A slider for a setting in ms (settings.RANGES: one tick per step) with its time on the right."""
+        s = self._s
+        lo, hi, step = settings.RANGES[key]
+        self._add("msctls_trackbar32", "", WS_TABSTOP | TBS_AUTOTICKS, bar_id,
+                  x - s(4), y, right - x + s(4) - s(SETTLE_VALUE_W + 8), s(28), font)
+        bar = self._controls[bar_id]
+        G.SendMessageW(bar, TBM_SETRANGE, 0, (hi // step) << 16 | lo // step)
+        G.SendMessageW(bar, TBM_SETPAGESIZE, 0, 1)
+        G.SendMessageW(bar, TBM_SETLINESIZE, 0, 1)
+        self._add("STATIC", "", SS_RIGHT | 0x200, value_id, right - s(SETTLE_VALUE_W), y,
+                  s(SETTLE_VALUE_W), s(28), font)  # (SS_CENTERIMAGE: centered vertically)
+
+    def _show_sliders(self) -> None:
+        """Each slider and its time show the stored time; greyed (with its hint) while its option is off."""
+        for bar_id, (value_id, key) in SLIDERS.items():
+            if bar_id not in self._controls:
+                continue
+            ms = settings.stepped(key)
+            G.SendMessageW(self._controls[bar_id], TBM_SETPOS, 1, ms // settings.RANGES[key][2])
+            _SetWindowTextW(self._controls[value_id], L.f("settings.seconds", ms / 1000))
+            on = bool(settings.get("AutoRestore")) if key == "SettleMs" else bool(settings.get("Previews"))
+            for cid in (bar_id, value_id) + ((ID_SETTLE_HINT,) if key == "SettleMs" else ()):
+                if cid in self._controls:
+                    _EnableWindow(self._controls[cid], on)
+
+    def _set_auto_restore(self, on: bool) -> bool:
+        """Auto-restore Layout: a window its app moves right after startup put it back is put back
+        again (DesktopManager._resettle); off: never."""
+        settings.set("AutoRestore", on)
+        self._show_sliders()
+        if self._on_settle is not None:
+            self._on_settle(settings.settle_ms())
+        console.log(f"Auto-restore Layout: {'on' if on else 'off'}.")
+        return on
+
+    def _slider_moved(self, bar_id: int) -> None:
+        """A slider moved: its time is stored and used at once."""
+        value_id, key = SLIDERS[bar_id]
+        lo, hi, step = settings.RANGES[key]
+        ms = min(max(G.SendMessageW(self._controls[bar_id], TBM_GETPOS, 0, None) * step, lo), hi)
+        if ms == settings.stepped(key):
+            return
+        settings.set(key, ms)
+        self._show_sliders()
+        if key == "SettleMs":
+            if self._on_settle is not None:
+                self._on_settle(settings.settle_ms())
+            console.log(f"Auto-restore Layout: {ms / 1000:.1f} s.")
+        else:
+            if self._on_preview_ms is not None:
+                self._on_preview_ms(ms)
+            console.log(f"Overview previews refreshed every {ms / 1000:.1f} s.")
 
     @staticmethod
     def _set_restore_apps(on: bool) -> bool:
@@ -706,6 +798,11 @@ class SettingsWindow(G.Window):
             # the console may have been closed from its own window meanwhile
             G.SendMessageW(self._controls[ID_CONSOLE], BM_SETCHECK, 1 if console.is_open() else 0, None)
             return None
+        if msg == WM_HSCROLL and lp:
+            for bar_id in SLIDERS:
+                if lp == self._controls.get(bar_id):
+                    self._slider_moved(bar_id)
+                    return 0
         if msg == WM_NOTIFY:
             hdr = _NMHDR.from_address(lp)
             if hdr.idFrom == ID_LINK and hdr.code in (NM_CLICK, NM_RETURN):
