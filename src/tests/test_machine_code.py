@@ -257,13 +257,14 @@ class Setting(unittest.TestCase):
         self.assertIs(paths.MIGRATIONS[6], paths._from_6)
         self.assertIn("MachineCode", paths._from_6.__doc__)
 
-    def test_in_the_advanced_box_last(self):
+    def test_in_the_advanced_box_above_show_console(self):
         import inspect
         from src import settings_window as SW
         self.assertIn(SW.ID_MACHINE_CODE, SW.IN_BOX)
         src = inspect.getsource(SW.SettingsWindow.__init__)
-        self.assertLess(src.index('"settings.console"'), src.index('"settings.machineCode"'))
-        self.assertLess(src.index('"settings.machineCode"'), src.index('"settings.update"'))
+        self.assertLess(src.index('"settings.rememberKey"'), src.index('"settings.machineCode"'))
+        self.assertLess(src.index('"settings.machineCode"'), src.index('"settings.console"'))
+        self.assertLess(src.index('"settings.console"'), src.index('"settings.update"'))
 
     def test_the_tray_applies_it_and_stores_off_what_can_t_be_used(self):
         from src import tray as T
