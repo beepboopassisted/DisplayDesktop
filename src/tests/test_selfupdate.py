@@ -6,6 +6,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -60,24 +61,184 @@ class Base(unittest.TestCase):
 
 
 class WhyNot(Base):
-    def test_a_normal_copy_can(self):
+    def test_a_normal_copy_updates_its_files(self):
+        self.assertEqual(selfupdate.mode(self.app), (selfupdate.FILES, None))
         self.assertIsNone(selfupdate.why_not(self.app))
         self.assertFalse(os.path.exists(os.path.join(self.app, ".update-write-test")), "its probe removed")
 
-    def test_a_git_clone_never_updates_itself(self):
-        os.makedirs(os.path.join(self.app, ".git"))
-        self.assertEqual(selfupdate.why_not(self.app), "this copy is a git clone")
-
     def test_files_not_where_expected(self):
         os.remove(os.path.join(self.app, f"{P}.pyw"))
-        self.assertEqual(selfupdate.why_not(self.app), "its files are not where they should be")
+        self.assertEqual(selfupdate.mode(self.app), (None, "its files are not where they should be"))
 
-    def test_a_folder_it_can_t_write(self):
+    def test_a_folder_it_can_t_write_updates_as_administrator(self):
         with mock.patch("builtins.open", side_effect=PermissionError("denied")):
-            self.assertEqual(selfupdate.why_not(self.app), "its folder can't be written")
+            self.assertEqual(selfupdate.mode(self.app), (selfupdate.ELEVATE, None))
 
-    def test_this_repo_is_a_git_clone(self):
-        self.assertEqual(selfupdate.why_not(), "this copy is a git clone", "the developer's copy is never replaced")
+    def test_this_repo_is_never_replaced_file_by_file(self):
+        self.assertNotEqual(selfupdate.mode()[0], selfupdate.FILES, "a git clone: git or the manual download")
+
+
+def git(folder, *args):
+    r = subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True, creationflags=0x08000000)
+    assert r.returncode == 0, (args, r.stderr)
+    return r.stdout.strip()
+
+
+@unittest.skipUnless(shutil.which("git"), "git")
+class GitClone(Base):
+    """A git clone updates by fast-forwarding to the release's tag from its origin (a local bare repo here)."""
+
+    def setUp(self):
+        super().setUp()
+        self.origin = os.path.join(self.tmp, "origin.git")
+        work = os.path.join(self.tmp, "work")
+        os.makedirs(work)
+        git(work, "init", "-q", "-b", "main")
+        git(work, "config", "user.name", "t")
+        git(work, "config", "user.email", "t")
+        self.write({f"{P}.pyw": b"launcher", "src/__init__.py": b'__version__ = "1.0.8"\n'}, work)
+        git(work, "add", "-A")
+        git(work, "commit", "-q", "-m", "old")
+        self.old = git(work, "rev-parse", "HEAD")
+        self.write({"src/__init__.py": b'__version__ = "1.0.9"\n', "src/new.py": b"new"}, work)
+        git(work, "add", "-A")
+        git(work, "commit", "-q", "-m", "new")
+        git(work, "tag", "1.0.9")
+        self.new = git(work, "rev-parse", "HEAD")
+        subprocess.run(["git", "clone", "-q", "--bare", work, self.origin], check=True, creationflags=0x08000000)
+        shutil.rmtree(self.app)
+        subprocess.run(["git", "clone", "-q", self.origin, self.app], check=True, creationflags=0x08000000)
+        git(self.app, "reset", "-q", "--hard", self.old)
+        git(self.app, "tag", "-d", "1.0.9")  # (as a clone made before the release)
+
+    def latest(self, version="1.0.9"):
+        return update.Latest(version, update.zip_url(version), 0)
+
+    def test_a_clean_clone_on_main_updates_with_git(self):
+        self.assertEqual(selfupdate.mode(self.app), (selfupdate.GIT, None))
+
+    def test_local_changes_another_branch_or_no_origin_mean_the_manual_download(self):
+        with open(os.path.join(self.app, f"{P}.pyw"), "ab") as fh:
+            fh.write(b"edit")
+        self.assertEqual(selfupdate.mode(self.app), (None, "this git clone has local changes"))
+        git(self.app, "checkout", "-q", "--", f"{P}.pyw")
+        git(self.app, "checkout", "-q", "-b", "dev")
+        self.assertEqual(selfupdate.mode(self.app), (None, "this git clone is on dev, not main"))
+        git(self.app, "checkout", "-q", "main")
+        git(self.app, "remote", "remove", "origin")
+        self.assertEqual(selfupdate.mode(self.app), (None, "this git clone has no origin"))
+
+    def test_no_git_means_the_manual_download(self):
+        with mock.patch("shutil.which", return_value=None):
+            how, why = selfupdate.mode(self.app)
+        self.assertIsNone(how)
+        self.assertIn("git can't be found", why)
+
+    def test_prepare_then_the_helper_fast_forwards(self):
+        stage = selfupdate.prepare(self.latest(), self.app)
+        self.addCleanup(shutil.rmtree, stage, True)
+        self.assertNotIn(os.path.join(self.app, ""), os.path.join(stage, ""), "never inside the clone")
+        self.assertEqual(git(self.app, "rev-parse", "HEAD"), self.old, "nothing changes before the app quits")
+        with mock.patch.object(update_apply, "wait_for"), mock.patch.object(update_apply, "start_app") as start:
+            self.assertEqual(update_apply.main(["x", "1", self.app, stage, "pythonw.exe", "app.pyw"]), 0)
+        self.assertEqual(git(self.app, "rev-parse", "HEAD"), self.new)
+        with open(os.path.join(self.app, "src", "__init__.py"), encoding="utf-8") as fh:
+            self.assertIn('"1.0.9"', fh.read())
+        start.assert_called_once_with(self.app, ["pythonw.exe", "app.pyw"])
+        self.assertFalse(os.path.exists(stage))
+
+    def test_a_release_origin_doesn_t_have_is_refused(self):
+        with self.assertRaisesRegex(OSError, "has no release 1.1.0"):
+            selfupdate.prepare(self.latest("1.1.0"), self.app)
+
+    def test_a_clone_that_can_t_fast_forward_is_refused(self):
+        self.write({"src/mine.py": b"mine"})
+        git(self.app, "add", "-A")
+        git(self.app, "-c", "user.name=t", "-c", "user.email=t", "commit", "-q", "-m", "mine")
+        with self.assertRaisesRegex(OSError, "can't be fast-forwarded"):
+            selfupdate.prepare(self.latest(), self.app)
+
+    def test_a_tag_holding_another_version_is_refused(self):
+        git(self.origin, "tag", "1.1.0", self.new)  # (a 1.1.0 tag on the commit that says 1.0.9)
+        with self.assertRaisesRegex(OSError, "the release 1.1.0 holds version 1.0.9"):
+            selfupdate.prepare(self.latest("1.1.0"), self.app)
+        self.assertEqual(git(self.app, "rev-parse", "HEAD"), self.old)
+
+    def test_a_failed_fast_forward_keeps_the_old_version(self):
+        stage = selfupdate.prepare(self.latest(), self.app)
+        self.addCleanup(shutil.rmtree, stage, True)
+        with open(os.path.join(stage, "plan.json"), "w", encoding="utf-8") as fh:
+            json.dump({"mode": "git", "target": "0" * 40}, fh)
+        with mock.patch.object(update_apply, "wait_for"), mock.patch.object(update_apply, "start_app") as start:
+            self.assertEqual(update_apply.main(["x", "1", self.app, stage, "pythonw.exe", "app.pyw"]), 1)
+        self.assertEqual(git(self.app, "rev-parse", "HEAD"), self.old)
+        self.assertTrue(os.path.exists(os.path.join(stage, "failed.txt")))
+        start.assert_called_once()
+
+
+class Elevated(Base):
+    """A folder it can't write: unpacked in %TEMP%, swapped by a helper run as administrator (UAC), and the app
+    started again by a second helper that is NOT elevated."""
+
+    def test_prepare_unpacks_in_temp(self):
+        body = make_zip()
+        stage = selfupdate.prepare(self.latest(body), self.app, fetch_zip=lambda url: body, how=selfupdate.ELEVATE)
+        self.addCleanup(shutil.rmtree, stage, True)
+        self.assertTrue(stage.startswith(tempfile.gettempdir()))
+        self.assertFalse(os.path.exists(os.path.join(self.app, ".update")))
+        with open(os.path.join(stage, "plan.json"), encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["mode"], selfupdate.ELEVATE)
+
+    def test_the_elevated_helper_copies_in_then_swaps(self):
+        body = make_zip()
+        stage = selfupdate.prepare(self.latest(body), self.app, fetch_zip=lambda url: body, how=selfupdate.ELEVATE)
+        self.addCleanup(shutil.rmtree, stage, True)
+        with mock.patch.object(update_apply, "wait_for"), mock.patch.object(update_apply, "start_app") as start:
+            self.assertEqual(update_apply.main(["x", "1", self.app, stage, "--no-start"]), 0)
+        start.assert_not_called()  # (the app never starts as administrator)
+        tree = self.tree()
+        self.assertEqual(tree["src/app.py"], b"new app")
+        self.assertNotIn("src/gone.py", tree)
+        self.assertFalse(any(k.startswith(".update/") for k in tree), "its own copy removed")
+        self.assertFalse(os.path.exists(stage))
+
+    def test_start_asks_for_administrator_then_a_plain_restarter(self):
+        from src import app
+        body = make_zip()
+        stage = selfupdate.prepare(self.latest(body), self.app, fetch_zip=lambda url: body, how=selfupdate.ELEVATE)
+        self.addCleanup(shutil.rmtree, stage, True)
+        elevated, plain, order = [], [], []
+        with mock.patch("subprocess.Popen", side_effect=lambda cmd, **k: (plain.append(cmd), order.append("restarter"))), \
+                mock.patch.object(app, "signal_quit", side_effect=lambda: order.append("quit")):
+            selfupdate.start(stage, run_elevated=lambda cmd: (elevated.append(cmd), order.append("elevated"), 4321)[2])
+        self.assertEqual(order, ["elevated", "restarter", "quit"])
+        self.assertEqual(elevated[0][-1], "--no-start")
+        self.assertEqual(plain[0][4:7], [os.path.join(os.path.dirname(os.path.abspath(selfupdate.__file__)),
+                                                      "update_apply.py"), "--restart-after", "4321"][0:3])
+
+    def test_saying_no_to_windows_changes_nothing(self):
+        from src import app
+        body = make_zip()
+        stage = selfupdate.prepare(self.latest(body), self.app, fetch_zip=lambda url: body, how=selfupdate.ELEVATE)
+        self.addCleanup(shutil.rmtree, stage, True)
+        with mock.patch("subprocess.Popen") as popen, mock.patch.object(app, "signal_quit") as quit_:
+            with self.assertRaisesRegex(OSError, "permission"):
+                selfupdate.start(stage, run_elevated=mock.Mock(side_effect=OSError("permission to update was not given")))
+        popen.assert_not_called()
+        quit_.assert_not_called()
+
+    def test_run_elevated_maps_a_refusal(self):
+        from src import native as N
+        with mock.patch.object(N, "_f", return_value=mock.Mock(return_value=0)), \
+                mock.patch("ctypes.get_last_error", return_value=1223):  # ERROR_CANCELLED: the user said no
+            with self.assertRaisesRegex(OSError, "permission to update was not given"):
+                selfupdate._run_elevated(["pythonw.exe", "-I", "x.py"])
+
+    def test_the_restarter_waits_then_starts_the_app(self):
+        with mock.patch.object(update_apply, "wait_for") as wait, mock.patch.object(update_apply, "start_app") as start:
+            self.assertEqual(update_apply.main(["x", "--restart-after", "4321", self.app, "pythonw.exe", "a.pyw"]), 0)
+        wait.assert_called_once_with(4321, 4 * update_apply.WAIT_MS)
+        start.assert_called_once_with(self.app, ["pythonw.exe", "a.pyw"])
 
 
 class CheckZip(Base):
@@ -153,10 +314,10 @@ class Prepare(Base):
             selfupdate.prepare(self.latest(body), self.app, fetch_zip=lambda url: body)
         self.assertFalse(os.path.exists(os.path.join(self.app, ".update")))
 
-    def test_a_git_clone_is_refused_before_anything_is_downloaded(self):
-        os.makedirs(os.path.join(self.app, ".git"))
+    def test_a_copy_that_can_t_update_is_refused_before_anything_is_downloaded(self):
+        os.remove(os.path.join(self.app, f"{P}.pyw"))
         fetch = mock.Mock()
-        with self.assertRaisesRegex(OSError, "git clone"):
+        with self.assertRaisesRegex(OSError, "can't update itself"):
             selfupdate.prepare(self.latest(b"x"), self.app, fetch_zip=fetch)
         fetch.assert_not_called()
 
@@ -176,10 +337,12 @@ class Prepare(Base):
 
     def test_start_runs_the_helper_then_quits_the_app(self):
         from src import app
+        body = make_zip()
+        stage = selfupdate.prepare(self.latest(body), self.app, fetch_zip=lambda url: body)
         order = []
         with mock.patch("subprocess.Popen", side_effect=lambda *a, **k: order.append("helper")), \
                 mock.patch.object(app, "signal_quit", side_effect=lambda: order.append("quit")):
-            selfupdate.start(r"C:\App\.update")
+            selfupdate.start(stage)
         self.assertEqual(order, ["helper", "quit"])
 
 

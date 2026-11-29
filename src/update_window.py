@@ -56,17 +56,14 @@ class UpdateWindow(_ReportDialog):
     @classmethod
     def show(cls, icon: int = 0, owner: int = 0, fetch=None, can_update: bool | None = None) -> "UpdateWindow | None":
         """Opens the dialog and starts the check (`fetch`: update.fetch; tests give their own), or
-        brings the open one to the front. `can_update`: Update Now (None: selfupdate.why_not decides).
-        None while Windows reports no display."""
+        brings the open one to the front. `can_update`: Update Now (True: as a normal copy) or Download Latest
+        (False); None: selfupdate.mode decides, on the check's thread. None while Windows reports no display."""
         if cls.current is not None and cls.current.hwnd:
             G.ShowWindow(cls.current.hwnd, N.SW_SHOW)
             G.SetForegroundWindow(cls.current.hwnd)
             return cls.current
         if N.pick_screen(N.screens(), N.cursor_pos()) is None:
             return None
-        if can_update is None:
-            from . import selfupdate
-            can_update = selfupdate.why_not() is None
         cls.current = cls(icon, owner, fetch or update.fetch, can_update)
         return cls.current
 
@@ -75,12 +72,15 @@ class UpdateWindow(_ReportDialog):
         if cls.current is not None:
             cls.current.destroy()
 
-    def __init__(self, icon: int, owner: int, fetch, can_update: bool):
+    def __init__(self, icon: int, owner: int, fetch, can_update: bool | None):
         super().__init__()
         from . import __version__
         self._version = __version__
         self._fetch = fetch
-        self.can_update = can_update
+        # how this copy updates itself (selfupdate.FILES / GIT / ELEVATE; None: Download Latest); "?" until
+        # the check's thread has found out
+        self._how = "?" if can_update is None else ("files" if can_update else None)
+        self.can_update = bool(can_update)
         self._result = None  # the check's result (an update.Latest, or the exception), once done
         self._latest = None  # the release the button gets (an update.Latest), once found
         self._prepared = None  # Update Now: the update folder, or the exception
@@ -117,7 +117,7 @@ class UpdateWindow(_ReportDialog):
             self._add("STATIC", L.t("update.checking"), SS_NOPREFIX, ID_TEXT, tx, y, tw, th)
             self._fit_height(y + th + s(16) + s(28) + s(14))
             by = self.ch - s(14 + 28)
-            self._add("BUTTON", L.t("update.now" if self.can_update else "update.download"), WS_TABSTOP | WS_DISABLED,
+            self._add("BUTTON", L.t("update.now"), WS_TABSTOP | WS_DISABLED,
                       ID_DOWNLOAD, cw - s(16 + 88 + 8 + DOWNLOAD_W), by, s(DOWNLOAD_W), s(28))
             self._add("BUTTON", L.t("settings.close"), WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK,
                       cw - s(16 + 88), by, s(88), s(28))
@@ -127,11 +127,18 @@ class UpdateWindow(_ReportDialog):
         self._show(IDOK)
 
     def _check(self, hwnd: int) -> None:
-        """On its own thread: the request, then the result handed to the UI thread."""
+        """On its own thread: the request (and how this copy can update itself), then the result handed to
+        the UI thread."""
         try:
             self._result = self._fetch()
         except Exception as exc:  # noqa: BLE001 - every failure is shown, never raised
             self._result = exc
+        if self._how == "?":
+            try:
+                from . import selfupdate
+                self._how = selfupdate.mode()[0]
+            except Exception:  # noqa: BLE001 - can't tell: the manual download
+                self._how = None
         G.PostMessageW(hwnd, WM_APP_CHECKED, 0, 0)  # (closed meanwhile: posted to nothing)
 
     def _say(self, text: str, warn: bool) -> None:
@@ -143,6 +150,8 @@ class UpdateWindow(_ReportDialog):
         result = self._result
         text, can, warn = outcome(self._version, result)
         self._latest = result if can else None
+        self.can_update = self._how not in (None, "?")
+        _SetWindowTextW(self._controls[ID_DOWNLOAD], L.t("update.now" if self.can_update else "update.download"))
         self._say(text, warn)
         _EnableWindow(self._controls[ID_DOWNLOAD], can)
         self.checked.set()
@@ -176,7 +185,7 @@ class UpdateWindow(_ReportDialog):
         def work(hwnd=self.hwnd):
             try:
                 from . import selfupdate
-                self._prepared = (prepare or selfupdate.prepare)(latest)
+                self._prepared = (prepare or selfupdate.prepare)(latest, how=self._how)
             except Exception as exc:  # noqa: BLE001 - shown; nothing was changed
                 self._prepared = exc
             G.PostMessageW(hwnd, WM_APP_PREPARED, 0, 0)
