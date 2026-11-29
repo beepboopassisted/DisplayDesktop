@@ -1279,6 +1279,10 @@ def main() -> int:
             shell = []
             patch_shell = mock.patch.object(UW, "_ShellExecuteW", side_effect=lambda *a: shell.append(a[2]))
             patch_shell.start()
+            from src import selfupdate as SU
+            # (never Update Now here: a clean clone of this repo would fast-forward itself and quit)
+            patch_mode = mock.patch.object(SU, "mode", return_value=(None, "a test"))
+            patch_mode.start()
             try:
                 for latest, want, can in ((VER, f"You are on the latest: {VER}", False),
                                           ("99.0.0", "A newer version is available: 99.0.0", True),
@@ -1307,6 +1311,7 @@ def main() -> int:
                         pump(50)
                         check(UW.UpdateWindow.current is None and dlg.hwnd, "Close closes it; Settings stays open")
             finally:
+                patch_mode.stop()
                 patch_shell.stop()
 
             # Settings Folder: temp folders and a throw-away registry key (the real data stays put)
