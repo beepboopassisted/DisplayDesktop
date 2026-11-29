@@ -300,21 +300,12 @@ CRYPTPROTECT_UI_FORBIDDEN = 0x1
 # CPUID (x64): void cpuid(int leaf rcx, int subleaf rdx, int out[4] r8) - push rbx; mov eax, ecx;
 # mov ecx, edx; cpuid; mov [r8], eax; mov [r8+4], ebx; mov [r8+8], ecx; mov [r8+12], edx; pop rbx; ret
 _CPUID_CODE = bytes.fromhex("53 89C8 89D1 0FA2 418900 41895804 41894808 4189500C 5B C3".replace(" ", ""))
-_VirtualAlloc = N._f(N.kernel32, "VirtualAlloc", c_void_p, c_void_p, ctypes.c_size_t, N.DWORD, N.DWORD)
-_VirtualProtect = N._f(N.kernel32, "VirtualProtect", N.BOOL, c_void_p, ctypes.c_size_t, N.DWORD, POINTER(N.DWORD))
-_VirtualFree = N._f(N.kernel32, "VirtualFree", N.BOOL, c_void_p, ctypes.c_size_t, N.DWORD)
 
 
 def _cpuid_x64(leaves: list[int]) -> list[tuple[int, int, int, int]]:
     """The CPUID instruction (no Win32 API gives it): a few bytes of machine code run once."""
-    mem = _VirtualAlloc(None, len(_CPUID_CODE), 0x3000, 0x04)  # MEM_COMMIT|MEM_RESERVE, PAGE_READWRITE
-    if not mem:
-        raise OSError("VirtualAlloc failed")
+    mem = N.code_alloc(_CPUID_CODE)  # (OSError when it can't be made)
     try:
-        ctypes.memmove(mem, _CPUID_CODE, len(_CPUID_CODE))
-        old = N.DWORD()
-        if not _VirtualProtect(mem, len(_CPUID_CODE), 0x20, byref(old)):  # PAGE_EXECUTE_READ
-            raise OSError("VirtualProtect failed")
         fn = ctypes.CFUNCTYPE(None, ctypes.c_int, ctypes.c_int, POINTER(ctypes.c_uint32))(mem)
         out = []
         for leaf in leaves:
@@ -323,7 +314,7 @@ def _cpuid_x64(leaves: list[int]) -> list[tuple[int, int, int, int]]:
             out.append(tuple(regs))
         return out
     finally:
-        _VirtualFree(mem, 0, 0x8000)  # MEM_RELEASE
+        N.code_free(mem)
 
 
 def cpu_identity() -> bytes:

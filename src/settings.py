@@ -22,6 +22,7 @@ DEFAULTS: dict[str, bool | int | str] = {
     "RestoreApps": False,   # Restore Applications On Restart: after a Windows restart, apps that were open start again
     "Previews": True,       # Enable Overview Previews (off: no window captures; hidden windows show as icons)
     "ShowAdvanced": False,  # Settings shows its Advanced options
+    "MachineCode": False,   # Machine-code Scan (Settings > Advanced): native.set_machine_code
     "AutoRestore": True,    # Auto-restore Layout: a window its app moves right after startup put it back is put back again
     "SettleMs": 1000,       # ... for this long after (ms; RANGES)
 }

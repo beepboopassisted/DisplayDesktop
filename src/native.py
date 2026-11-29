@@ -6,8 +6,10 @@ DLLs are loaded by full path from System32 only, never from the current or scrip
 """
 from __future__ import annotations
 
+import _thread
 import ctypes
 import os
+import sys
 import time
 from ctypes import (POINTER, Structure, WINFUNCTYPE, byref, c_int, c_long, c_size_t, c_ssize_t,
                     c_uint, c_ulong, c_ulonglong, c_void_p, c_wchar, c_wchar_p,
@@ -204,7 +206,7 @@ _qu = _DLL(os.path.join(_SYS32, "user32.dll"))
 _qk = _DLL(os.path.join(_SYS32, "kernel32.dll"))
 HP = c_void_p  # a handle argument of those
 
-_EnumWindows = _f(_qu, "EnumWindows", BOOL, WNDENUMPROC, LPARAM)
+_EnumWindows = _f(_qu, "EnumWindows", BOOL, c_void_p, LPARAM)  # (a WNDENUMPROC, or machine code's address)
 _IsWindow = _f(_qu, "IsWindow", BOOL, HP)
 _IsWindowVisible = _f(_qu, "IsWindowVisible", BOOL, HP)
 _IsIconic = _f(_qu, "IsIconic", BOOL, HP)
@@ -272,11 +274,109 @@ def enable_per_monitor_dpi() -> bool:
 
 def enum_windows() -> list[int]:
     """Top-level windows, top to bottom of the Z-order."""
+    if _enum_code is not None and _enum_lock.acquire(False):  # (taken: another thread lists: the ctypes path)
+        try:
+            if _enum_code is not None and _enum_buf is not None:  # (read again under the lock: turned off meanwhile?)
+                return _enum_windows_machine_code()
+        finally:
+            _enum_lock.release()
     # The callback is d.setdefault(h, 1) itself (no Python frame per window): it returns the lParam 1
     # (go on); the dict keeps the order. (The callback object lives until the call returns.)
     d: dict[int, int] = {}
     _EnumWindows(WNDENUMPROC(d.setdefault), 1)
     return list(d)
+
+
+# ---------------------------------------------------------------- machine code (Settings > Advanced, off by default)
+
+# The EnumWindows callback in x64 machine code: BOOL cb(HWND rcx, LPARAM rdx), rdx -> {i64 count, i64 cap,
+# i64 items[cap]} (signed: a sign-extended handle reads back as the same int every other API returns): stores the window while count < cap, always counts (count > cap afterwards: the buffer was
+# too small, the list is made again with a larger one), always returns 1 (go on). A leaf function that never
+# touches the stack: no unwind data needed. About half the cost of a ctypes callback per window (each sync
+# lists every top-level window: ~0.18 -> ~0.09 Mcyc for ~290 windows).
+ENUM_CODE = bytes.fromhex(
+    "488B02"        # 00 mov rax, [rdx]
+    "483B4208"      # 03 cmp rax, [rdx+8]
+    "7311"          # 07 jae 1A
+    "48894CC210"    # 09 mov [rdx+rax*8+10h], rcx
+    "48FFC0"        # 0E inc rax
+    "488902"        # 11 mov [rdx], rax
+    "B801000000"    # 14 mov eax, 1
+    "C3"            # 19 ret
+    "48FF02"        # 1A inc qword [rdx]
+    "B801000000"    # 1D mov eax, 1
+    "C3")           # 22 ret
+ENUM_CAP = 2048  # windows the buffer holds at first (grown when more exist)
+_enum_code: int | None = None  # the callback's address while machine code is on
+_enum_buf = None  # its buffer: (c_int64 * (2 + cap))
+_enum_lock = _thread.allocate_lock()  # (held while the buffer is in use: another thread takes the ctypes path)
+_mem_api = None
+
+
+def is_x64() -> bool:
+    """This Python is x64 (x64 machine code runs; also under emulation on ARM64 Windows)."""
+    return ctypes.sizeof(c_void_p) == 8 and "AMD64" in sys.version
+
+
+def _memory():
+    global _mem_api
+    if _mem_api is None:
+        _mem_api = (_f(kernel32, "VirtualAlloc", c_void_p, c_void_p, c_size_t, DWORD, DWORD),
+                    _f(kernel32, "VirtualProtect", BOOL, c_void_p, c_size_t, DWORD, POINTER(DWORD)),
+                    _f(kernel32, "VirtualFree", BOOL, c_void_p, c_size_t, DWORD),
+                    _f(kernel32, "FlushInstructionCache", BOOL, H, c_void_p, c_size_t))
+    return _mem_api
+
+
+def code_alloc(code: bytes) -> int:
+    """Executable memory holding `code` (read and execute only); OSError when it can't be made."""
+    alloc, protect, free, flush = _memory()
+    mem = alloc(None, len(code), 0x3000, 0x04)  # MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE
+    if not mem:
+        raise OSError("VirtualAlloc failed")
+    ctypes.memmove(mem, code, len(code))
+    old = DWORD()
+    if not protect(mem, len(code), 0x20, byref(old)):  # PAGE_EXECUTE_READ
+        free(mem, 0, 0x8000)
+        raise OSError("VirtualProtect failed")
+    flush(-1, mem, len(code))  # (-1: this process's pseudo-handle)
+    return mem
+
+
+def code_free(mem: int) -> None:
+    _memory()[2](mem, 0, 0x8000)  # MEM_RELEASE
+
+
+def set_machine_code(on: bool) -> bool:
+    """Machine-code window listing on or off (Settings > Advanced). Returns whether it is in use: never on a
+    Python that isn't x64 or when the code can't be made (the ctypes path then, same results)."""
+    global _enum_code, _enum_buf
+    if on and _enum_code is None and is_x64():
+        try:
+            _enum_buf = (ctypes.c_int64 * (2 + ENUM_CAP))()
+            _enum_buf[1] = ENUM_CAP
+            _enum_code = code_alloc(ENUM_CODE)
+        except OSError:
+            _enum_code = _enum_buf = None
+    elif not on and _enum_code is not None:
+        with _enum_lock:  # (never freed while a listing runs on another thread)
+            mem, _enum_code, _enum_buf = _enum_code, None, None
+            code_free(mem)
+    return _enum_code is not None
+
+
+def _enum_windows_machine_code() -> list[int]:
+    """(Called with _enum_lock held.)"""
+    global _enum_buf
+    while True:
+        buf = _enum_buf
+        buf[0] = 0
+        _EnumWindows(_enum_code, ctypes.addressof(buf))
+        n = buf[0]
+        if n <= buf[1]:
+            return buf[2:2 + n]
+        _enum_buf = buf = (ctypes.c_int64 * (2 + 2 * n))()  # (more windows than room: once larger)
+        buf[1] = 2 * n
 
 
 # Plain BOOL/int answers: the ctypes functions themselves (no wrapper call per window; 0/1, truthy)
