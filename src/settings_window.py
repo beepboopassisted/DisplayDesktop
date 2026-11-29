@@ -53,8 +53,9 @@ SS_RIGHT = 0x2
 BOX_GAP = 32  # from the top of the Show Advanced row to the box, in layout units
 OPTIONS_GAP = 8  # from the last option row to Show Advanced, in layout units
 # The Advanced box, in layout units: margin, folder (label, box, Default/Apply), Encrypt Settings, key,
-# Remember Key, Show Console with Recovery, margin
-GROUP_HEIGHT = 14 + 54 + 28 + 10 + 24 + 6 + 28 + 6 + 28 + 10 + 28 + 14
+# Remember Key, Show Console with Recovery, Machine-code Scan, margin
+GROUP_HEIGHT = 14 + 54 + 28 + 10 + 24 + 6 + 28 + 6 + 28 + 10 + 28 + 2 + 24 + 14  # (fits a 1280x720 screen: 672-px work area)
+ID_MACHINE_CODE = 132  # Machine-code Scan (Faster & Experimental): setting MachineCode, off by default
 KEY_BTN_W = 72  # the key's Revert and Apply (narrower than 88: Remember Key shares their row)
 # Auto-restore Layout (setting AutoRestore; the last option row), under it its hint, then its time
 # (setting SettleMs: a slider in settings.SETTLE_STEP_MS steps) with the time shown on its right
@@ -68,7 +69,7 @@ ICC_BAR_CLASSES = 0x0004  # the trackbar (slider)
 TBS_AUTOTICKS, TBM_GETPOS, TBM_SETPOS, TBM_SETRANGE = 0x0001, 0x0400, 0x0405, 0x0406
 TBM_SETPAGESIZE, TBM_SETLINESIZE, WM_HSCROLL = 0x0415, 0x0417, 0x0114
 IN_BOX = (ID_FOLDER_LABEL, ID_FOLDER, ID_BROWSE, ID_DEFAULT, ID_APPLY, ID_ENCRYPT, ID_CRYPT_STATUS, ID_KEY, ID_EYE,
-          ID_KEY_REVERT, ID_KEY_APPLY, ID_REMEMBER, ID_CONSOLE, ID_RECOVERY)
+          ID_KEY_REVERT, ID_KEY_APPLY, ID_REMEMBER, ID_CONSOLE, ID_RECOVERY, ID_MACHINE_CODE)
 ES_PASSWORD, EM_SETPASSWORDCHAR, PASSWORD_CHAR = 0x0020, 0x00CC, 0x25CF  # ● like every login box
 EYE_SHOWN, EYE_HIDDEN = "", ""  # Segoe Fluent Icons / MDL2: View (eye), Hide (eye with a slash)
 OPTION_ROWS = 6  # checkboxes above the box: Start With Windows, Add To Start Menu, Restore Applications On
@@ -303,6 +304,7 @@ class SettingsWindow(G.Window):
             ID_ADVANCED: self._set_advanced,
             ID_ENCRYPT: self._set_encrypt,
             ID_REMEMBER: self._set_remember,
+            ID_MACHINE_CODE: self._set_machine_code,
         }
         l, t, r, b = scr.work
         self._work = scr.work
@@ -325,7 +327,8 @@ class SettingsWindow(G.Window):
         advanced = bool(settings.get("ShowAdvanced"))
         cw, ch = s(340), self._client_height(advanced)
         w, h = self._outer(cw, ch)
-        G.SetWindowPos(self.hwnd, 0, (l + r - w) // 2, (t + b - h) // 2, w, h, N.SWP_NOZORDER | N.SWP_NOACTIVATE)
+        # (never above the work area: the title bar stays reachable on a small screen)
+        G.SetWindowPos(self.hwnd, 0, (l + r - w) // 2, max(t, (t + b - h) // 2), w, h, N.SWP_NOZORDER | N.SWP_NOACTIVATE)
 
         manage = startup.can_manage()
         cookie = c_size_t()
@@ -437,6 +440,11 @@ class SettingsWindow(G.Window):
             G.SendMessageW(self._controls[ID_CONSOLE], BM_SETCHECK, 1 if console.is_open() else 0, None)
             self._add("BUTTON", L.t("settings.recovery"), WS_TABSTOP | (0 if on_recovery else WS_DISABLED),
                       ID_RECOVERY, right - s(RECOVERY_W), s(cy), s(RECOVERY_W), s(28), font)
+            # Machine-code Scan (one row; "&&" shows "&"): off by default
+            self._add("BUTTON", L.t("settings.machineCode"),
+                      WS_TABSTOP | BS_AUTOCHECKBOX | (0 if N.is_x64() else WS_DISABLED), ID_MACHINE_CODE,
+                      left, s(cy + 28 + 2), right - left, s(24), font)  # (greyed where x64 code can't run)
+            G.SendMessageW(self._controls[ID_MACHINE_CODE], BM_SETCHECK, 1 if settings.get("MachineCode") else 0, None)
             # Check For Updates (left) and Close (right) on the bottom row
             self._add("BUTTON", L.t("settings.update"), WS_TABSTOP, ID_UPDATE,
                       s(16), ch - s(14 + 28), s(UPDATE_W), s(28), font)
@@ -669,7 +677,8 @@ class SettingsWindow(G.Window):
                         (ID_GPU, settings.get("UseGpu") and self._has_gpu),
                         (ID_PREVIEWS, settings.get("Previews")),
                         (ID_RESTORE_APPS, settings.get("RestoreApps")),
-                        (ID_AUTO_RESTORE, settings.get("AutoRestore"))):
+                        (ID_AUTO_RESTORE, settings.get("AutoRestore")),
+                        (ID_MACHINE_CODE, settings.get("MachineCode"))):
             if cid in self._controls:
                 G.SendMessageW(self._controls[cid], BM_SETCHECK, 1 if on else 0, None)
         self._show_sliders()
@@ -777,6 +786,18 @@ class SettingsWindow(G.Window):
         except OSError as exc:
             console.log(f"Check For Updates could not open: {exc}")
             return None
+
+    @staticmethod
+    def _set_machine_code(on: bool) -> bool:
+        """Machine-code Scan: every sync lists the windows with a few bytes of machine code instead of
+        a Python callback per window. Stored and shown as what took effect (never on a Python that isn't x64:
+        the checkbox is greyed there); turning it on can still fail (executable memory refused): told."""
+        now = N.set_machine_code(on)
+        settings.set("MachineCode", now)
+        console.log(f"Machine-code Scan: {'on' if now else 'off'}.")
+        if on and not now:
+            G.message_box(L.t("msg.machineCodeFail"), MB_OK | MB_ICONWARNING)
+        return now
 
     @staticmethod
     def _set_restore_apps(on: bool) -> bool:

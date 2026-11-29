@@ -19,6 +19,199 @@ from . import native as N
 MAX_SIDE = 480
 REFRESH_GAP_S = 0.05  # pause between two background captures
 
+# The downscale of a capture to its preview: WIC's scaler (Windows Imaging Component, Fant: area averaging,
+# the same look as GDI's HALFTONE; the linear filter broke small text) reading the captured pixels IN PLACE
+# through a small IWICBitmapSource of ours (_Source: WIC asks it for rows and they are copied straight from
+# the capture; CreateBitmapFromMemory would copy the whole capture first: +33 MB for a 4K window). ~26 Mcyc
+# for a 4K window where HALFTONE takes ~35+ (the preview of the window in use is retaken every
+# PREVIEW_FRESH_S). Off the main thread only (take: the worker's background captures; a capture during a
+# switch on the main thread keeps HALFTONE: no WIC setup, ~5 ms, on the key path). One WIC factory per thread
+# (COM initialized there as an STA, like the rest of DisplayDesktop's COM; kept for the thread's life,
+# `wic_release` ends it); any WIC failure, also one that raises → the HALFTONE StretchBlt, as before.
+WIC_FANT = 3  # WICBitmapInterpolationModeFant
+CLSID_WICImagingFactory = "{cacaf262-9370-4615-a13b-9f5539da4c0a}"
+IID_IWICImagingFactory = "{ec5ec8a9-c395-4314-9c77-54d7a935ff70}"
+IID_IUnknown = "{00000000-0000-0000-c000-000000000046}"
+IID_IWICBitmapSource = "{00000120-a8f2-4877-ba0a-fd2b6645fb94}"
+PF_32BGR = "{6fddc324-4e03-4bfe-b185-3d77768dc90e}"  # GUID_WICPixelFormat32bppBGR (a capture: BGRA, alpha unused)
+PF_24BGR = "{6fddc324-4e03-4bfe-b185-3d77768dc90c}"  # GUID_WICPixelFormat24bppBGR (a preview)
+S_OK, E_NOINTERFACE, E_INVALIDARG, E_FAIL = 0, -2147467262, -2147024809, -2147467259
+WINCODEC_ERR_PALETTEUNAVAILABLE = -2003292347
+_MAIN = threading.main_thread().ident  # (captures on it keep GDI's HALFTONE)
+_wic = threading.local()  # .factory: the thread's IWICImagingFactory pointer (0: WIC can't be used here)
+_wic_api = None
+
+
+class _Source(ctypes.Structure):
+    """Our IWICBitmapSource: its vtable, then the capture's crop it serves (pixels, row stride, size)."""
+    _fields_ = [("vtbl", ctypes.c_void_p), ("bits", ctypes.c_void_p), ("stride", ctypes.c_ssize_t),
+                ("w", ctypes.c_int), ("h", ctypes.c_int)]
+
+
+def _source_copy_pixels(this, prc, stride, size, buf) -> int:
+    """IWICBitmapSource::CopyPixels: the rows WIC asks for, copied from the capture (never outside it, never
+    past the caller's buffer)."""
+    try:
+        src = _Source.from_address(this)
+        if prc:
+            x, y, w, h = prc[0], prc[1], prc[2], prc[3]
+        else:
+            x, y, w, h = 0, 0, src.w, src.h
+        n = w * 4
+        if x < 0 or y < 0 or w < 0 or h < 0 or x + w > src.w or y + h > src.h or not buf or \
+                (h and (stride < n or size < stride * (h - 1) + n)):
+            return E_INVALIDARG
+        at, step, move = src.bits + y * src.stride + x * 4, src.stride, ctypes.memmove
+        for i in range(h):
+            move(buf + i * stride, at + i * step, n)
+        return S_OK
+    except Exception:  # noqa: BLE001 - never S_OK with rows not copied
+        return E_FAIL
+
+
+def _wic_calls():
+    """The COM calls used, by vtable slot (made once): factory CreateFormatConverter 10, CreateBitmapScaler 11;
+    scaler/converter Initialize 8, CopyPixels 7; Release 2; the GUIDs; and _Source's vtable (callbacks shared
+    by every capture and thread: they keep no state of their own)."""
+    global _wic_api
+    if _wic_api is None:
+        from ctypes import POINTER, WINFUNCTYPE, c_double, c_int, c_long, c_uint, c_ulong, c_void_p
+        from .shortcut import GUID
+        pp = POINTER(c_void_p)
+        known = (bytes(GUID.of(IID_IUnknown)), bytes(GUID.of(IID_IWICBitmapSource)))
+        pf32 = GUID.of(PF_32BGR)
+
+        def guarded(fn):
+            """A COM callback that never reports success after a Python error (ctypes would return 0: S_OK)."""
+            def call(*args):
+                try:
+                    return fn(*args)
+                except Exception:  # noqa: BLE001
+                    return E_FAIL
+            return call
+
+        @guarded
+        def query(this, riid, out):
+            if not out:
+                return E_INVALIDARG
+            if riid and ctypes.string_at(riid, 16) in known:
+                out[0] = this
+                return S_OK
+            out[0] = None
+            return E_NOINTERFACE
+
+        @guarded
+        def size(this, pw, ph):
+            if not pw or not ph:
+                return E_INVALIDARG
+            src = _Source.from_address(this)
+            pw[0], ph[0] = src.w, src.h
+            return S_OK
+
+        @guarded
+        def pixel_format(this, out):
+            if not out:
+                return E_INVALIDARG
+            ctypes.memmove(out, ctypes.byref(pf32), 16)
+            return S_OK
+
+        @guarded
+        def resolution(this, x, y):
+            if not x or not y:
+                return E_INVALIDARG
+            x[0] = y[0] = 96.0
+            return S_OK
+
+        ref = WINFUNCTYPE(c_ulong, c_void_p)
+        fns = (WINFUNCTYPE(c_long, c_void_p, c_void_p, pp)(query), ref(lambda this: 1), ref(lambda this: 1),
+               WINFUNCTYPE(c_long, c_void_p, POINTER(c_uint), POINTER(c_uint))(size),
+               WINFUNCTYPE(c_long, c_void_p, c_void_p)(pixel_format),
+               WINFUNCTYPE(c_long, c_void_p, POINTER(c_double), POINTER(c_double))(resolution),
+               WINFUNCTYPE(c_long, c_void_p, c_void_p)(lambda this, p: WINCODEC_ERR_PALETTEUNAVAILABLE),
+               WINFUNCTYPE(c_long, c_void_p, POINTER(c_int), c_uint, c_uint, c_void_p)(_source_copy_pixels))
+        _wic_api = {
+            "scaler": (11, WINFUNCTYPE(c_long, c_void_p, pp)),
+            "converter": (10, WINFUNCTYPE(c_long, c_void_p, pp)),
+            "scale_init": (8, WINFUNCTYPE(c_long, c_void_p, c_void_p, c_uint, c_uint, c_int)),
+            "convert_init": (8, WINFUNCTYPE(c_long, c_void_p, c_void_p, c_void_p, c_int, c_void_p, c_double, c_int)),
+            "copy": (7, WINFUNCTYPE(c_long, c_void_p, c_void_p, c_uint, c_uint, c_void_p)),
+            "release": (2, WINFUNCTYPE(c_ulong, c_void_p)),
+            "guids": (pf32, GUID.of(PF_24BGR), GUID.of(CLSID_WICImagingFactory), GUID.of(IID_IWICImagingFactory)),
+            "source_fns": fns,  # (kept alive: WIC calls them)
+            "query": query, "size": size, "pixel_format": pixel_format, "resolution": resolution,  # (tests)
+            "source_vtbl": (c_void_p * len(fns))(*[ctypes.cast(fn, c_void_p).value for fn in fns]),
+        }
+    return _wic_api
+
+
+def _call(obj: int, name: str, *args):
+    slot, proto = _wic_api[name]
+    vtbl = ctypes.c_void_p.from_address(obj).value
+    return proto(ctypes.c_void_p.from_address(vtbl + slot * ctypes.sizeof(ctypes.c_void_p)).value)(obj, *args)
+
+
+def _wic_factory() -> int:
+    """This thread's WIC factory (0: WIC can't be used: the HALFTONE StretchBlt then)."""
+    f = getattr(_wic, "factory", None)
+    if f is None:
+        f = 0
+        try:
+            from .shortcut import COINIT_APARTMENTTHREADED, RPC_E_CHANGED_MODE, _CoCreateInstance, _CoInitializeEx
+            api = _wic_calls()
+            hr = _CoInitializeEx(None, COINIT_APARTMENTTHREADED)  # (kept: the factory lives with the thread)
+            _wic.com = hr >= 0  # (ours to end: wic_release)
+            if hr >= 0 or hr == RPC_E_CHANGED_MODE:
+                p = ctypes.c_void_p()
+                _, _, clsid, iid = api["guids"]
+                if _CoCreateInstance(ctypes.byref(clsid), None, 1, ctypes.byref(iid), ctypes.byref(p)) >= 0 and p.value:
+                    f = p.value
+        except Exception:  # noqa: BLE001 - no WIC: GDI's StretchBlt
+            f = 0
+        _wic.factory = f
+    return f
+
+
+def wic_release() -> None:
+    """Ends this thread's WIC (its factory, and COM if it was started for it). For a thread that ends; the
+    preview worker keeps its own for the app's life."""
+    f = getattr(_wic, "factory", None)
+    if f:
+        _call(f, "release")
+    if getattr(_wic, "com", False):
+        from .shortcut import _CoUninitialize
+        _CoUninitialize()
+    _wic.factory, _wic.com = None, False
+
+
+def wic_scale(bits: int, stride: int, crop, dst_bits: int, dw: int, dh: int) -> bool:
+    """Downscales the crop (x, y, w, h) of a 32-bit capture (`bits`, `stride` bytes a row) into a 24-bit
+    top-down DIB's pixels (`dst_bits`, dw x dh), reading the capture in place. False (nothing written that
+    is used) when WIC can't."""
+    f = _wic_factory()
+    if not f:
+        return False
+    x, y, w, h = crop
+    api = _wic_api
+    src = _Source(ctypes.addressof(api["source_vtbl"]), bits + y * stride + x * 4, stride, w, h)
+    made = []
+    try:
+        scaler, conv = ctypes.c_void_p(), ctypes.c_void_p()
+        if _call(f, "scaler", ctypes.byref(scaler)) < 0 or not scaler.value:
+            return False
+        made.append(scaler.value)
+        if _call(scaler.value, "scale_init", ctypes.addressof(src), dw, dh, WIC_FANT) < 0:
+            return False
+        if _call(f, "converter", ctypes.byref(conv)) < 0 or not conv.value:
+            return False
+        made.append(conv.value)
+        if _call(conv.value, "convert_init", scaler.value, ctypes.byref(api["guids"][1]), 0, None, 0.0, 0) < 0:
+            return False
+        dst_stride = (dw * 3 + 3) & ~3  # (24-bit DIB rows are padded to 4 bytes)
+        return _call(conv.value, "copy", None, dst_stride, dst_stride * dh, dst_bits) >= 0
+    finally:
+        for obj in reversed(made):  # (before `src` goes: they may hold it)
+            _call(obj, "release")
+
 
 class Shot:
     __slots__ = ("hbm", "w", "h", "at")
@@ -121,7 +314,8 @@ class WindowSnapshots:
 
     def take(self, h: int) -> Shot | None:
         """The window's current content as a new preview (None: minimized, hung, blank or failed).
-        Any thread."""
+        Any thread. Off the main thread it scales with WIC, which keeps a WIC factory and COM (STA) on that
+        thread for its life: a thread that ends calls `wic_release()` first (the preview worker never ends)."""
         if not N.is_window_visible(h) or N.is_iconic(h) or N.is_hung(h):
             return None
         wr, fr = N.get_window_rect(h), N.get_visible_frame(h)
@@ -133,7 +327,6 @@ class WindowSnapshots:
 
         screen = G.GetDC(0)
         mem = G.CreateCompatibleDC(screen)
-        small_dc = G.CreateCompatibleDC(screen)
         G.ReleaseDC(0, screen)
         full, bits = G.create_dib(ww, wh)
         small = 0
@@ -154,14 +347,25 @@ class WindowSnapshots:
                 sw, sh = max(1, int(cw * scale)), max(1, int(chh * scale))
                 # (kept while the window is hidden: 24-bit, a quarter less memory than 32-bit; only its
                 # colours are ever drawn, so the preview looks the same)
-                small, _ = G.create_dib(sw, sh, 24)
-                if not small:
+                small, small_bits = G.create_dib(sw, sh, 24)
+                if not small or not small_bits:
                     return None
-                old_small = G.SelectObject(small_dc, small)
-                G.SetStretchBltMode(small_dc, G.HALFTONE)
-                G.SetBrushOrgEx(small_dc, 0, 0, None)
-                G.StretchBlt(small_dc, 0, 0, sw, sh, mem, cl, ct, cw, chh, G.SRCCOPY)
-                G.SelectObject(small_dc, old_small)
+                done = False
+                if threading.get_ident() != _MAIN:  # (WIC off the main thread only: see wic_scale)
+                    try:
+                        done = wic_scale(bits, ww * 4, (cl, ct, cw, chh), small_bits, sw, sh)
+                    except Exception:  # noqa: BLE001 - any WIC failure: HALFTONE below
+                        done = False
+                if not done:
+                    small_dc = G.CreateCompatibleDC(mem)
+                    try:
+                        old_small = G.SelectObject(small_dc, small)
+                        G.SetStretchBltMode(small_dc, G.HALFTONE)
+                        G.SetBrushOrgEx(small_dc, 0, 0, None)
+                        G.StretchBlt(small_dc, 0, 0, sw, sh, mem, cl, ct, cw, chh, G.SRCCOPY)
+                        G.SelectObject(small_dc, old_small)
+                    finally:
+                        G.DeleteDC(small_dc)
             finally:
                 G.SelectObject(mem, old)
             shot = Shot(small, sw, sh, time.monotonic())
@@ -175,7 +379,6 @@ class WindowSnapshots:
             if full:
                 G.DeleteObject(full)
             G.DeleteDC(mem)
-            G.DeleteDC(small_dc)
 
     def purge(self, is_window=N.is_window) -> None:
         """Forgets snapshots of windows that no longer exist."""

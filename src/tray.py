@@ -298,6 +298,7 @@ class TrayApp(G.Window):
         self.mgr.log = console.log
         self.mgr.restore_apps = bool(settings.get("RestoreApps"))  # (Restore Applications On Restart)
         self.mgr.settle_ms = settings.settle_ms()  # (Auto-restore Layout: before the first sync)
+        self._machine_code()  # (Machine-code Scan: before the first sync)
         self.mgr.set_previews(settings.get("Previews"))  # (Enable Overview Previews: before the first sync)
         # From here on windows can be hidden (the first sync puts windows back on their desktops), and
         # main() only knows this app once __init__ returns: a failure must show them again itself
@@ -616,10 +617,19 @@ class TrayApp(G.Window):
         self._apply_options()
         return written
 
+    @staticmethod
+    def _machine_code() -> None:
+        """Machine-code Scan follows the setting; one that can't be used (not x64, the code can't be
+        made) is stored off, so the checkbox shows what is in use."""
+        want = bool(settings.get("MachineCode"))
+        if N.set_machine_code(want) != want:
+            settings.set("MachineCode", False)
+
     def _apply_options(self) -> None:
         """The settings that act at once follow the stored ones (after a folder move)."""
         for step in (lambda: setattr(self.mgr, "restore_apps", bool(settings.get("RestoreApps"))),
                      lambda: setattr(self.mgr, "settle_ms", settings.settle_ms()),
+                     TrayApp._machine_code,
                      lambda: self.mgr.set_previews(settings.get("Previews")),
                      lambda: gpu.set_enabled(settings.get("UseGpu")),
                      lambda: shortcut.set_enabled(settings.get("StartMenu")),
