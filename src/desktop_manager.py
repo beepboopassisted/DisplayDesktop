@@ -432,6 +432,11 @@ class DesktopManager:
             wp = w.get_placement(h)
         return wp.rcNormalPosition.tup() if wp is not None else None
 
+    @property
+    def settling(self) -> bool:
+        """Windows put back at start are still within Auto-restore Layout's delay (the tray syncs faster)."""
+        return bool(self._settling)
+
     def _resettle(self) -> None:
         """Windows put back at startup whose app moves them or shows them again right after (a browser
         restoring its own session places its windows a moment after they open; without this the
@@ -980,7 +985,7 @@ class DesktopManager:
                     not datafolder.same(folder, datafolder.default_folder()):
                 # (never the folder in use, nor the default folder: the fallback journal goes there)
                 paths.note_failure(folder, gone=paths.offline(folder))
-            # the next try after a while, by time (not the next sync, 600 ms later), folder paused or not
+            # the next try after a while, by time (not the next sync, a second later), folder paused or not
             self._stale_next[stale] = time.monotonic() + paths.PAUSE_REFUSED_S
             self._stale_tries[stale] = self._stale_tries.get(stale, 0) + 1
             if self._stale_tries[stale] < STALE_TRIES:

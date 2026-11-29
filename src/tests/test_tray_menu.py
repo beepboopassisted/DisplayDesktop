@@ -150,7 +150,7 @@ class TrayMenu(unittest.TestCase):
 
     def test_an_error_message_appears_only_after_everything_stopped_and_nothing_runs_meanwhile(self):
         def while_open(app):
-            app._on_sync_timer()            # the 600 ms timer firing inside the message box's loop
+            app._on_sync_timer()            # the sync timer firing inside the message box's loop
             T.TrayApp.on_message(app, T.N.WM_HOTKEY, T.HK_NEXT, 0)  # Ctrl+Alt+Right meanwhile
         calls = self.order_of(lambda app: T.TrayApp.on_fatal(app, RuntimeError("test")), while_open)
         box = calls.index("error message")
@@ -183,7 +183,8 @@ class TrayMenu(unittest.TestCase):
     def test_options_of_a_folder_unreadable_at_the_move_are_applied_once_readable(self):
         app = SimpleNamespace(exiting=False, mgr=mock.Mock(recovery_problem=None, late_problem=False), hwnd=0,
                               _options_owed=False, animator=mock.Mock(active_count=0),
-                              _apply_options=mock.Mock(), _icon=0, _unreadable_skip=set(), _asking_unreadable=False)
+                              _apply_options=mock.Mock(), _icon=0, _unreadable_skip=set(), _asking_unreadable=False,
+                              _sync_pace=mock.Mock())
         readable = [False]
         with mock.patch.object(T.datafolder, "kept_new", True), mock.patch.object(T.settings, "forget"), \
                 mock.patch.object(T.settings, "readable", side_effect=lambda: readable[0]), \
