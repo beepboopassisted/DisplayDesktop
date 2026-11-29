@@ -18,7 +18,8 @@ the CPU drawing, and that GPU's devices are dropped so a later animation tries a
 The screen on the GPU (Capture, Desktop Duplication): each monitor's picture is taken on its GPU,
 with no copy through memory (a 4K screenshot through memory takes ~50 ms; a frame here ~0.1 ms). The
 slide's old desktop is the latest frame and its new desktop is refreshed every frame while it slides.
-Kept open between slides (warm_captures: at start, when the setting turns on, after a display change).
+Kept open between slides (warm_captures: at start, when the setting turns on; after a display change
+or a lost capture, warm_due reopens them one per sync tick while idle).
 
 Vtable slots were checked on screen: IDCompositionVisual::SetOffsetX(float) is slot 4; slot 3 is
 the IDCompositionAnimation overload (MSVC orders overloads in reverse).
@@ -832,7 +833,7 @@ def warm_due(idle: bool) -> None:
 
 def warm_captures() -> None:
     """Opens every monitor's capture now (the first takes ~100 ms: never in a switch). After the GPU
-    is set up and after a display change."""
+    is set up (set_enabled: at start and when the setting turns on)."""
     if not ENABLED:
         return
     for scr in N.screens():

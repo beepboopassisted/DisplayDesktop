@@ -609,7 +609,7 @@ class LazyUi(unittest.TestCase):
     ticks, closing what is open) never imports them, and tray.<Name> still gives each class. The app's
     start loads neither typing nor dataclasses (with what they import: ~1 MB), nor hashlib/OpenSSL,
     shutil (bz2, lzma), uuid, bcrypt.dll or crypt32.dll (only Encrypt Settings and a move need them),
-    nor pdh.dll (only Auto with several GPUs samples their use); opening the UI loads neither typing
+    nor pdh.dll (nothing uses it now); opening the UI loads neither typing
     nor dataclasses either (kept for the rest of the run)."""
 
     def test_loaded_on_first_use_only(self):

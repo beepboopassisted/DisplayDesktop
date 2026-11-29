@@ -1,4 +1,4 @@
-# DisplayDesktop 1.1.2
+# DisplayDesktop 1.1.3
 
 **Give every screen its own desktops.** Per-monitor virtual desktops for Windows: flip through virtual desktops on the monitor you're working on while your other screens keep showing exactly what they were. Made for multi-monitor setups.
 
@@ -8,7 +8,7 @@
 
 ## Features
 
-**No installer, just [download](../../releases/download/1.1.2/DisplayDesktop-1.1.2.zip) and `run`. No dependencies except Python.**
+**No installer, just [download](../../releases/download/1.1.3/DisplayDesktop-1.1.3.zip) and `run`. No dependencies except Python.**
 
 - **Per-Screen Desktops** - Each monitor has its own desktops. Switching changes only the screen under your mouse.
 - **Desktops On Demand** - The Overview shows every desktop on every monitor, with previews. Add and delete desktops in the Overview. Drag windows or desktops to rearrange them.
@@ -57,7 +57,7 @@ DisplayDesktop starts in the system tray (two blue screens icon). You can also d
     - **Restore Applications On Restart** - After Windows restarts, apps that were open start again and their windows go back where they were.
     - **Use GPU Acceleration** - Runs the desktop slide on the graphics card each monitor is connected to.
     - **Enable Overview Previews** - The Overview shows pictures of windows on other desktops (off: app icons).
-    - **Auto-restore Layout** - At start, windows an app moves right after opening go back to their place. The slider sets how long to watch: increase it for slower computers or applications.
+    - **Auto-restore Layout** - At start, windows an app moves right after opening go back to their place. The Delay slider sets how long to watch: increase it for slower computers or applications.
     - **Show Advanced** - Shows these options:
         - **Settings Folder** - Where settings are saved. **Apply** moves them there; **Default** moves them back. If both folders have settings, you pick which to keep.
         - **Encrypt Settings** - Type a key and **Apply** to encrypt every settings file. Unchecking decrypts them.
