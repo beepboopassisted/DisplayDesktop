@@ -1209,11 +1209,24 @@ def main() -> int:
             check(dlg.checked(SW.ID_RESTORE_APPS) and set_setting.call_args_list[-1] == mock.call("RestoreApps", True),
                   "and back on")
             # Auto-restore Layout: the last option row, its hint and slider under it (above Show Advanced)
-            ar, bar, val, hint = (ctl[c] for c in (SW.ID_AUTO_RESTORE, SW.ID_SETTLE, SW.ID_SETTLE_VALUE, SW.ID_SETTLE_HINT))
+            ar, bar, val, hint, label = (ctl[c] for c in (SW.ID_AUTO_RESTORE, SW.ID_SETTLE, SW.ID_SETTLE_VALUE,
+                                                           SW.ID_SETTLE_HINT, SW.ID_SETTLE_LABEL))
             ar_rc, bar_rc, hint_rc = N.get_window_rect(ar), N.get_window_rect(bar), N.get_window_rect(hint)
+            label_rc = N.get_window_rect(label)
+            track = N.RECT()
+            G.SendMessageW(bar, SW.TBM_GETCHANNELRECT, 0, ctypes.addressof(track))
+            track_mid = bar_rc[1] + (track.top + track.bottom) // 2
+            check(N.get_title(label) == "Delay" and label_rc[2] <= bar_rc[0] + dlg._s(4) and label_rc[0] == hint_rc[0]
+                  and track.bottom > track.top
+                  and abs((label_rc[1] + label_rc[3]) // 2 + dlg._s(SW.SLIDER_TEXT_UP) - track_mid) <= 1
+                  and N.get_window_rect(val)[1::2] == (label_rc[1] + dlg._s(SW.SLIDER_TIME_DOWN),
+                                                       label_rc[3] + dlg._s(SW.SLIDER_TIME_DOWN))
+                  and 0 <= N.get_window_rect(val)[0] - bar_rc[2] <= dlg._s(SW.SLIDER_GAP) + 1,
+                  f"\"Delay\" left of the slider and its time on the right, level with its track (the time SLIDER_TIME_DOWN lower), under the hint's "
+                  f"start (label {label_rc}, time {N.get_window_rect(val)}, track middle {track_mid}, slider {bar_rc})")
             enabled = ctypes.windll.user32.IsWindowEnabled
             check(N.get_title(ar) == "Auto-restore Layout"
-                  and N.get_title(hint) == "(Increase For Slower Computers/Applications)"
+                  and N.get_title(hint) == "(Increase Delay For Slower Computers/Applications)"
                   and ar_rc[3] <= hint_rc[1] and hint_rc[3] <= bar_rc[1]
                   and bar_rc[3] <= N.get_window_rect(ctl[SW.ID_ADVANCED])[1]
                   and N.get_class(bar) == "msctls_trackbar32" and N.get_title(val) == "1.0 s"
@@ -1227,11 +1240,12 @@ def main() -> int:
                 G.SendMessageW(ar, BM_CLICK, 0, None)
                 pump(50)
                 check(not dlg.checked(SW.ID_AUTO_RESTORE) and stored["AutoRestore"] is False and told == [0]
-                      and not enabled(bar) and not enabled(hint) and not enabled(val),
+                      and not enabled(bar) and not enabled(hint) and not enabled(val) and not enabled(label),
                       "click Auto-restore Layout: off (no auto-restore), its hint and slider greyed")
                 G.SendMessageW(ar, BM_CLICK, 0, None)
                 pump(50)
-                check(dlg.checked(SW.ID_AUTO_RESTORE) and told == [0, 1000] and enabled(bar) and enabled(hint),
+                check(dlg.checked(SW.ID_AUTO_RESTORE) and told == [0, 1000] and enabled(bar) and enabled(hint)
+                      and enabled(label),
                       "and back on, at its time")
                 G.SendMessageW(bar, 0x0100, 0x23, 0)  # WM_KEYDOWN End: the slider's notification path
                 pump(50)

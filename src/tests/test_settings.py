@@ -205,13 +205,16 @@ class Settings(unittest.TestCase):
         import inspect
         src = inspect.getsource(SW.SettingsWindow.__init__)
         at = [src.index(k) for k in ('"settings.previews"', '"settings.autoRestore"', '"settings.settleHint"',
-                                     '"SettleMs"', '"settings.advanced"')]
+                                     '"SettleMs"', '"settings.settleLabel"', '"settings.advanced"')]
         self.assertEqual(at, sorted(at))
         self.assertEqual(L.t("settings.autoRestore"), "Auto-restore Layout")
-        self.assertEqual(L.t("settings.settleHint"), "(Increase For Slower Computers/Applications)")
+        self.assertEqual(L.t("settings.settleHint"), "(Increase Delay For Slower Computers/Applications)")
+        self.assertEqual(L.t("settings.settleLabel"), "Delay")
+        self.assertIn("ID_SETTLE_LABEL", inspect.getsource(SW.SettingsWindow._show_sliders),
+                      "the label is greyed with the slider")
         self.assertEqual(L.f("settings.seconds", 0.5), "0.5 s")
         self.assertEqual((settings.SETTLE_MIN_MS, settings.SETTLE_MAX_MS, settings.SETTLE_STEP_MS), (500, 3000, 500))
-        for cid in (SW.ID_AUTO_RESTORE, SW.ID_SETTLE_HINT, SW.ID_SETTLE, SW.ID_SETTLE_VALUE):
+        for cid in (SW.ID_AUTO_RESTORE, SW.ID_SETTLE_HINT, SW.ID_SETTLE_LABEL, SW.ID_SETTLE, SW.ID_SETTLE_VALUE):
             self.assertNotIn(cid, SW.IN_BOX, "not in the Advanced box: shown with the other options")
 
     def test_the_tray_gives_the_manager_the_time_at_start_and_after_a_folder_move(self):

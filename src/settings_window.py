@@ -58,9 +58,14 @@ GROUP_HEIGHT = 14 + 54 + 28 + 10 + 24 + 6 + 28 + 6 + 28 + 10 + 28 + 2 + 24 + 14 
 ID_MACHINE_CODE = 132  # Machine-code Scan (Faster & Experimental): setting MachineCode, off by default
 KEY_BTN_W = 72  # the key's Revert and Apply (narrower than 88: Remember Key shares their row)
 # Auto-restore Layout (setting AutoRestore; the last option row), under it its hint, then its time
-# (setting SettleMs: a slider in settings.SETTLE_STEP_MS steps) with the time shown on its right
+# (setting SettleMs: a slider in settings.SETTLE_STEP_MS steps, "Delay" on its left) with the time on its right
 ID_AUTO_RESTORE, ID_SETTLE_HINT, ID_SETTLE, ID_SETTLE_VALUE = 125, 126, 127, 128
-SETTLE_VALUE_W = 40  # a slider's time, on its right
+ID_SETTLE_LABEL = 129  # "Delay", left of the slider
+SETTLE_LABEL_W = 40  # the slider's label, on its left
+SETTLE_VALUE_W = 30  # a slider's time, on its right ("3.0 s" fits)
+SLIDER_GAP = 2  # between a slider and its time
+SLIDER_TEXT_H, SLIDER_TEXT_UP = 20, 2.5  # a slider's label and time: height; raised this far above its track's middle
+SLIDER_TIME_DOWN = 1  # the time sits this much lower than the label (it looked higher: no capital, no descender)
 SETTLE_EXTRA = 18 + 2 + 28  # the hint and the slider under the option rows, in layout units
 SLIDERS = {ID_SETTLE: (ID_SETTLE_VALUE, "SettleMs")}  # slider -> (its time, its setting)
 ID_UPDATE = 131  # Check For Updates (bottom row, left; Close on its right): update_window.UpdateWindow
@@ -68,6 +73,7 @@ UPDATE_W = 128
 ICC_BAR_CLASSES = 0x0004  # the trackbar (slider)
 TBS_AUTOTICKS, TBM_GETPOS, TBM_SETPOS, TBM_SETRANGE = 0x0001, 0x0400, 0x0405, 0x0406
 TBM_SETPAGESIZE, TBM_SETLINESIZE, WM_HSCROLL = 0x0415, 0x0417, 0x0114
+TBM_GETCHANNELRECT = 0x041A
 IN_BOX = (ID_FOLDER_LABEL, ID_FOLDER, ID_BROWSE, ID_DEFAULT, ID_APPLY, ID_ENCRYPT, ID_CRYPT_STATUS, ID_KEY, ID_EYE,
           ID_KEY_REVERT, ID_KEY_APPLY, ID_REMEMBER, ID_CONSOLE, ID_RECOVERY, ID_MACHINE_CODE)
 ES_PASSWORD, EM_SETPASSWORDCHAR, PASSWORD_CHAR = 0x0020, 0x00CC, 0x25CF  # ● like every login box
@@ -376,7 +382,10 @@ class SettingsWindow(G.Window):
                 y += 28
             self._add("STATIC", L.t("settings.settleHint"), 0, ID_SETTLE_HINT, indent, s(y), right - indent,
                       s(18), font)
-            self._make_slider(ID_SETTLE, ID_SETTLE_VALUE, "SettleMs", indent, s(y + 18 + 2), right, font)
+            text_y = self._make_slider(ID_SETTLE, ID_SETTLE_VALUE, "SettleMs", indent + s(SETTLE_LABEL_W),
+                                       s(y + 18 + 2), right, font)
+            self._add("STATIC", L.t("settings.settleLabel"), 0x200, ID_SETTLE_LABEL, indent, text_y,
+                      s(SETTLE_LABEL_W), s(SLIDER_TEXT_H), font)  # (SS_CENTERIMAGE: centered vertically)
             self._show_sliders()
             # Show Advanced, then the Advanced box it shows or hides: Settings Folder (Browse, Default,
             # Apply), Encrypt Settings, then Show Console with the Recovery button on its right. The box
@@ -728,21 +737,28 @@ class SettingsWindow(G.Window):
         console.log(f"Enable Overview Previews: {'on' if on else 'off'}.")
         return on
 
-    def _make_slider(self, bar_id: int, value_id: int, key: str, x: int, y: int, right: int, font: int) -> None:
-        """A slider for a setting in ms (settings.RANGES: one tick per step) with its time on the right."""
+    def _make_slider(self, bar_id: int, value_id: int, key: str, x: int, y: int, right: int, font: int) -> int:
+        """A slider for a setting in ms (settings.RANGES: one tick per step) with its time on the right.
+        Returns the top of its text row (the time; a label on its left goes there too): level with the
+        track (above the control's middle: the ticks are under it), raised SLIDER_TEXT_UP."""
         s = self._s
         lo, hi, step = settings.RANGES[key]
         self._add("msctls_trackbar32", "", WS_TABSTOP | TBS_AUTOTICKS, bar_id,
-                  x - s(4), y, right - x + s(4) - s(SETTLE_VALUE_W + 8), s(28), font)
+                  x - s(4), y, right - x + s(4) - s(SETTLE_VALUE_W + SLIDER_GAP), s(28), font)
         bar = self._controls[bar_id]
         G.SendMessageW(bar, TBM_SETRANGE, 0, (hi // step) << 16 | lo // step)
         G.SendMessageW(bar, TBM_SETPAGESIZE, 0, 1)
         G.SendMessageW(bar, TBM_SETLINESIZE, 0, 1)
-        self._add("STATIC", "", SS_RIGHT | 0x200, value_id, right - s(SETTLE_VALUE_W), y,
-                  s(SETTLE_VALUE_W), s(28), font)  # (SS_CENTERIMAGE: centered vertically)
+        track = N.RECT()
+        G.SendMessageW(bar, TBM_GETCHANNELRECT, 0, ctypes.addressof(track))
+        mid = y + ((track.top + track.bottom) // 2 if track.bottom > track.top else s(14))
+        text_y = mid - s(SLIDER_TEXT_H) // 2 - s(SLIDER_TEXT_UP)
+        self._add("STATIC", "", SS_RIGHT | 0x200, value_id, right - s(SETTLE_VALUE_W), text_y + s(SLIDER_TIME_DOWN),
+                  s(SETTLE_VALUE_W), s(SLIDER_TEXT_H), font)  # (SS_CENTERIMAGE: centered vertically)
+        return text_y
 
     def _show_sliders(self) -> None:
-        """Each slider and its time show the stored time; greyed (with its hint) while its option is off."""
+        """Each slider and its time show the stored time; greyed (with its hint and label) while its option is off."""
         for bar_id, (value_id, key) in SLIDERS.items():
             if bar_id not in self._controls:
                 continue
@@ -750,7 +766,7 @@ class SettingsWindow(G.Window):
             G.SendMessageW(self._controls[bar_id], TBM_SETPOS, 1, ms // settings.RANGES[key][2])
             _SetWindowTextW(self._controls[value_id], L.f("settings.seconds", ms / 1000))
             on = bool(settings.get("AutoRestore"))
-            for cid in (bar_id, value_id, ID_SETTLE_HINT):
+            for cid in (bar_id, value_id, ID_SETTLE_HINT, ID_SETTLE_LABEL):
                 if cid in self._controls:
                     _EnableWindow(self._controls[cid], on)
 
