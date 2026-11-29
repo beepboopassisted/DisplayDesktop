@@ -53,8 +53,8 @@ SS_RIGHT = 0x2
 BOX_GAP = 32  # from the top of the Show Advanced row to the box, in layout units
 OPTIONS_GAP = 8  # from the last option row to Show Advanced, in layout units
 # The Advanced box, in layout units: margin, folder (label, box, Default/Apply), Encrypt Settings, key,
-# Remember Key, Show Console with Recovery, Machine-code Scan, margin
-GROUP_HEIGHT = 14 + 54 + 28 + 10 + 24 + 6 + 28 + 6 + 28 + 10 + 28 + 2 + 24 + 14  # (fits a 1280x720 screen: 672-px work area)
+# Remember Key, Machine-code Scan, Show Console with Recovery, margin
+GROUP_HEIGHT = 14 + 54 + 28 + 10 + 24 + 6 + 28 + 6 + 28 + 10 + 28 + 28 + 14  # (fits a 1280x720 screen: 672-px work area)
 ID_MACHINE_CODE = 132  # Machine-code Scan (Faster & Experimental): setting MachineCode, off by default
 KEY_BTN_W = 72  # the key's Revert and Apply (narrower than 88: Remember Key shares their row)
 # Auto-restore Layout (setting AutoRestore; the last option row), under it its hint, then its time
@@ -442,18 +442,19 @@ class SettingsWindow(G.Window):
             G.SendMessageW(self._controls[ID_REMEMBER], BM_SETCHECK,
                            1 if (crypto.remembered() or not crypto.enabled) and manage else 0, None)
             self.update_key_controls()
-            # Show Console, and on its row (right) the Recovery button: opens the Recovery dialog
+            # Machine-code Scan (one row; "&&" shows "&"): off by default
             cy = ry + 28 + 10
+            self._add("BUTTON", L.t("settings.machineCode"),
+                      WS_TABSTOP | BS_AUTOCHECKBOX | (0 if N.is_x64() else WS_DISABLED), ID_MACHINE_CODE,
+                      left, s(cy + 2), right - left, s(24), font)  # (greyed where x64 code can't run)
+            G.SendMessageW(self._controls[ID_MACHINE_CODE], BM_SETCHECK, 1 if settings.get("MachineCode") else 0, None)
+            # Show Console (the last row), and on its row (right) the Recovery button: opens the Recovery dialog
+            cy += 28
             self._add("BUTTON", L.t("settings.console"), WS_TABSTOP | BS_AUTOCHECKBOX, ID_CONSOLE,
                       left, s(cy + 2), right - left - s(RECOVERY_W + 8), s(24), font)
             G.SendMessageW(self._controls[ID_CONSOLE], BM_SETCHECK, 1 if console.is_open() else 0, None)
             self._add("BUTTON", L.t("settings.recovery"), WS_TABSTOP | (0 if on_recovery else WS_DISABLED),
                       ID_RECOVERY, right - s(RECOVERY_W), s(cy), s(RECOVERY_W), s(28), font)
-            # Machine-code Scan (one row; "&&" shows "&"): off by default
-            self._add("BUTTON", L.t("settings.machineCode"),
-                      WS_TABSTOP | BS_AUTOCHECKBOX | (0 if N.is_x64() else WS_DISABLED), ID_MACHINE_CODE,
-                      left, s(cy + 28 + 2), right - left, s(24), font)  # (greyed where x64 code can't run)
-            G.SendMessageW(self._controls[ID_MACHINE_CODE], BM_SETCHECK, 1 if settings.get("MachineCode") else 0, None)
             # Check For Updates (left) and Close (right) on the bottom row
             self._add("BUTTON", L.t("settings.update"), WS_TABSTOP, ID_UPDATE,
                       s(16), ch - s(14 + 28), s(UPDATE_W), s(28), font)
