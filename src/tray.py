@@ -1,4 +1,4 @@
-"""Tray icon and menu, global shortcuts, the 600 ms sync timer and the slide animation.
+"""Tray icon and menu, global shortcuts, the sync timer (every second) and the slide animation.
 
 All hidden windows are restored on Exit, on sign-out/shutdown (WM_ENDSESSION), on the quit event
 (`--quit`, run.cmd Stop) and on any unhandled error.
@@ -216,7 +216,8 @@ WM_TEST_CRASH = G.WM_APP + 99  # test mode only: raise an error to prove the cra
 WM_TEST_NEW_DESKTOP = G.WM_APP + 98  # test mode only: the overview's "+" on the monitor under the cursor
 TEST_FAIL_START_ENV = "DISPLAYDESKTOP_TEST_FAIL_START"  # test mode only: fail right after the first sync
 SYNC_TIMER = 1
-SYNC_INTERVAL_MS = 600
+SYNC_INTERVAL_MS = 1000
+SETTLE_SYNC_MS = 250  # while windows put back at start are settling (Auto-restore Layout's delay, 0.5 s up): this often
 
 ID_OVERVIEW, ID_LOAD, ID_SAVE, ID_CLEAR, ID_SETTINGS, ID_EXIT, ID_CONSOLE, \
     ID_PREV, ID_NEXT = range(1, 10)
@@ -374,7 +375,8 @@ class TrayApp(G.Window):
         if is_test_mode() and os.environ.get(TEST_FAIL_START_ENV):
             # test mode only: proves a failed start shows the windows the first sync hid again
             raise RuntimeError("test: start failed after the first sync")
-        self.set_timer(SYNC_TIMER, SYNC_INTERVAL_MS, self._on_sync_timer)
+        self._sync_ms = 0
+        self._sync_pace()
         v = sys.version_info
         console.log(f"DisplayDesktop {__version__} started (PID {os.getpid()}, Python {v.major}.{v.minor}.{v.micro}).")
         console.log(f"Animations run on {gpu.describe()}.")
@@ -852,6 +854,14 @@ class TrayApp(G.Window):
         console.log(f"Monitor {info.ordinal}: desktop {info.local_index + 1} of {info.local_count} "
                     f"(Desktop {info.global_number}).")
 
+    def _sync_pace(self) -> None:
+        """The sync timer: every SYNC_INTERVAL_MS, or SETTLE_SYNC_MS while windows are settling (their app may
+        still move them within Auto-restore Layout's delay: each sync puts them back)."""
+        ms = SETTLE_SYNC_MS if self.mgr.settling else SYNC_INTERVAL_MS
+        if ms != self._sync_ms:
+            self._sync_ms = ms
+            self.set_timer(SYNC_TIMER, ms, self._on_sync_timer)
+
     def _on_sync_timer(self) -> None:
         if console.closed_by_user():
             console.save_enabled(False)  # closed from its own window: the toggle turns off
@@ -865,6 +875,7 @@ class TrayApp(G.Window):
             if self._options_owed and settings.readable():  # (a moved-to folder's, unreadable at the move)
                 self._options_owed = False
                 self._apply_options()
+            self._sync_pace()
 
     # ------------------------------------------------------------ messages
 

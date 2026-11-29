@@ -56,6 +56,10 @@ OPTIONS_GAP = 8  # from the last option row to Show Advanced, in layout units
 # Remember Key, Machine-code Scan, Show Console with Recovery, margin
 GROUP_HEIGHT = 14 + 54 + 28 + 10 + 24 + 6 + 28 + 6 + 28 + 10 + 28 + 28 + 14  # (fits a 1280x720 screen: 672-px work area)
 ID_MACHINE_CODE = 132  # Machine-code Scan (Faster & Experimental): setting MachineCode, off by default
+ID_MACHINE_CODE_HELP = 133  # the ? right after it: what the machine code does (msg.machineCodeHelp)
+HELP_GLYPH = "\ue9ce"  # Segoe Fluent Icons / MDL2: Unknown (a ? in a circle); "?" without the icon font
+HELP_W = 24
+BCM_GETIDEALSIZE = 0x1601
 KEY_BTN_W = 72  # the key's Revert and Apply (narrower than 88: Remember Key shares their row)
 # Auto-restore Layout (setting AutoRestore; the last option row), under it its hint, then its time
 # (setting SettleMs: a slider in settings.SETTLE_STEP_MS steps, "Delay" on its left) with the time on its right
@@ -75,7 +79,7 @@ TBS_AUTOTICKS, TBM_GETPOS, TBM_SETPOS, TBM_SETRANGE = 0x0001, 0x0400, 0x0405, 0x
 TBM_SETPAGESIZE, TBM_SETLINESIZE, WM_HSCROLL = 0x0415, 0x0417, 0x0114
 TBM_GETCHANNELRECT = 0x041A
 IN_BOX = (ID_FOLDER_LABEL, ID_FOLDER, ID_BROWSE, ID_DEFAULT, ID_APPLY, ID_ENCRYPT, ID_CRYPT_STATUS, ID_KEY, ID_EYE,
-          ID_KEY_REVERT, ID_KEY_APPLY, ID_REMEMBER, ID_CONSOLE, ID_RECOVERY, ID_MACHINE_CODE)
+          ID_KEY_REVERT, ID_KEY_APPLY, ID_REMEMBER, ID_CONSOLE, ID_RECOVERY, ID_MACHINE_CODE, ID_MACHINE_CODE_HELP)
 ES_PASSWORD, EM_SETPASSWORDCHAR, PASSWORD_CHAR = 0x0020, 0x00CC, 0x25CF  # ● like every login box
 EYE_SHOWN, EYE_HIDDEN = "", ""  # Segoe Fluent Icons / MDL2: View (eye), Hide (eye with a slash)
 OPTION_ROWS = 6  # checkboxes above the box: Start With Windows, Add To Start Menu, Restore Applications On
@@ -446,8 +450,17 @@ class SettingsWindow(G.Window):
             cy = ry + 28 + 10
             self._add("BUTTON", L.t("settings.machineCode"),
                       WS_TABSTOP | BS_AUTOCHECKBOX | (0 if N.is_x64() else WS_DISABLED), ID_MACHINE_CODE,
-                      left, s(cy + 2), right - left, s(24), font)  # (greyed where x64 code can't run)
+                      left, s(cy + 2), right - left - s(HELP_W + 4), s(24), font)  # (greyed where x64 code can't run)
             G.SendMessageW(self._controls[ID_MACHINE_CODE], BM_SETCHECK, 1 if settings.get("MachineCode") else 0, None)
+            # the ? right after its text (the checkbox narrowed to its text): what the machine code does
+            size = _SIZE()
+            G.SendMessageW(self._controls[ID_MACHINE_CODE], BCM_GETIDEALSIZE, 0, ctypes.addressof(size))
+            mw = right - left - s(HELP_W + 4)
+            mw = min(size.cx, mw) if size.cx > 0 else mw
+            G.SetWindowPos(self._controls[ID_MACHINE_CODE], 0, left, s(cy + 2), mw, s(24),
+                           N.SWP_NOZORDER | N.SWP_NOACTIVATE)
+            self._add("BUTTON", HELP_GLYPH if face else "?", WS_TABSTOP, ID_MACHINE_CODE_HELP,
+                      left + mw + s(4), s(cy + 2), s(HELP_W), s(HELP_W), self._icon_font or font)
             # Show Console (the last row), and on its row (right) the Recovery button: opens the Recovery dialog
             cy += 28
             self._add("BUTTON", L.t("settings.console"), WS_TABSTOP | BS_AUTOCHECKBOX, ID_CONSOLE,
@@ -863,6 +876,9 @@ class SettingsWindow(G.Window):
                 self.revert_key()
             elif cid == ID_EYE:
                 self.toggle_key_shown()
+            elif cid == ID_MACHINE_CODE_HELP:   # (explains; changes nothing)
+                G.MessageBoxW(self.hwnd, L.t("msg.machineCodeHelp"), L.t("msg.machineCodeHelpTitle"),
+                              MB_OK | G.MB_ICONINFORMATION)
             elif cid in (IDOK, IDCANCEL):
                 self.close()
             elif cid == ID_UPDATE:

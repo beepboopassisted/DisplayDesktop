@@ -412,14 +412,14 @@ def main() -> int:
         on_two, on_one = wins[0], wins[1]
         check(hide_then(app), "[crash] windows hidden first")
         N.show_window(on_two, N.SW_SHOWNA)  # its app shows it again: adopted on the shown (new) desktop
-        time.sleep(1.0)                     # at least one sync
+        time.sleep(1.5)                     # at least one sync
         app.hotkey(T.HK_PREV)               # one desktop back
         check(wait_for(lambda: not N.is_window_visible(on_two), 5),
               "[crash] one window on a later desktop (hidden), the other on the first (hidden)")
         app.post(T.WM_TEST_CRASH)
         check(wait_for(visible_all, 5), "[crash] every hidden window restored before the error message")
         check(wait_for(lambda: dialog_of(app.pid) != 0, 5), "[crash] the error message is open")
-        time.sleep(1.5)                     # the 600 ms sync timer would fire twice here
+        time.sleep(2.5)                     # the sync timer (every second) would fire twice here
         app.hotkey(T.HK_NEXT)               # Ctrl+Alt+Right while the message is open
         time.sleep(0.5)
         check(visible_all(), "[crash] nothing is hidden again while the error message is open")
