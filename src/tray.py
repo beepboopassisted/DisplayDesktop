@@ -68,6 +68,8 @@ WM_DISPLAYCHANGE = 0x007E
 WM_APP_KEY = G.WM_APP + 5  # an encrypted file no known key opens: the key popup (posted)
 WM_APP_UNREADABLE = G.WM_APP + 6  # a data file can't be read at all: Recovery, Quit or Recreate (posted)
 WM_APP_RECOVERY = G.WM_APP + 7  # Recovery on request (`run recovery` posts it: cli.RECOVERY_MESSAGE)
+WM_APP_UPDATE_FAILED = G.WM_APP + 8  # the last Update Now failed: told once after start (posted)
+UPDATE_NOTE = os.path.join(".update", "updateFailed.txt")  # (in the data folder: selfupdate.STAGE)
 
 
 class StartCancelled(Exception):
@@ -384,6 +386,17 @@ class TrayApp(G.Window):
             G.PostMessageW(self.hwnd, WM_APP_PROBLEM, PROBLEM_UNREACHABLE, 0)
         elif self.mgr.recovery_problem:
             G.PostMessageW(self.hwnd, WM_APP_PROBLEM, PROBLEM_DAMAGED, 0)
+        if os.path.isfile(os.path.join(datafolder.current(), UPDATE_NOTE)):  # (selfupdate only loaded then)
+            G.PostMessageW(self.hwnd, WM_APP_UPDATE_FAILED, 0, 0)
+
+    def tell_update_failed(self) -> None:
+        """The last Update Now failed (the helper's updateFailed.txt): told once, then removed."""
+        from . import selfupdate
+        found = selfupdate.take_failure()
+        if found:
+            why, kept = found
+            text = L.f("msg.updateFailed", why) + ("\n\n" + L.f("msg.updateKept", kept) if kept else "")
+            G.message_box(text, G.MB_OK | G.MB_ICONWARNING)
 
     # ------------------------------------------------------------ files that can't be read at all
 
@@ -888,6 +901,9 @@ class TrayApp(G.Window):
             return 0
         if msg == WM_APP_KEY:
             self.ask_key()
+            return 0
+        if msg == WM_APP_UPDATE_FAILED:
+            self.tell_update_failed()
             return 0
         if msg == WM_APP_UNREADABLE:
             self.ask_unreadable()

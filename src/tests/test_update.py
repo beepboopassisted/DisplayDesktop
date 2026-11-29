@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -170,7 +171,7 @@ class Dialog(unittest.TestCase):
     def prepared_window(self, prepared):
         from src import update_window as UW
         said, enabled = [], []
-        win = SimpleNamespace(_prepared=prepared, _latest=update.Latest("1.0.9", ZIP), prepared=mock.Mock(),
+        win = SimpleNamespace(_prepared=prepared, _latest=update.Latest("1.0.9", ZIP), prepared=mock.Mock(), hwnd=0x55,
                               _controls={UW.ID_DOWNLOAD: 7}, _say=lambda t, warn: said.append((t, warn)))
         return UW, win, said, enabled
 
@@ -187,8 +188,23 @@ class Dialog(unittest.TestCase):
         start = mock.Mock()
         with mock.patch.object(UW, "_EnableWindow"):
             UW.UpdateWindow._on_prepared(win, start=start)
-        start.assert_called_once_with(r"C:\App\.update")
+        start.assert_called_once_with(r"C:\App\.update", hwnd=0x55)
         self.assertEqual(said, [("Restarting to finish the update to 1.0.9...", False)])
+
+    def test_any_failure_to_start_is_shown_never_stuck_on_restarting(self):
+        UW, win, said, _ = self.prepared_window(os.path.join(tempfile.mkdtemp(), "stage"))
+        os.makedirs(win._prepared)
+        for exc, want in ((ValueError("plan.json is damaged"), "plan.json is damaged"),
+                          (FileNotFoundError(2, "The system cannot find the file specified"),
+                           "The system cannot find the file specified")):
+            said.clear()
+            with mock.patch.object(UW, "_EnableWindow") as enable:
+                UW.UpdateWindow._on_prepared(win, start=mock.Mock(side_effect=exc))
+            self.assertIn(want, said[-1][0])
+            self.assertNotIn("[Errno", said[-1][0])
+            self.assertNotIn("[WinError", said[-1][0])
+            enable.assert_called_with(7, True)
+        self.assertFalse(os.path.exists(win._prepared), "its update folder removed")
 
     def test_the_check_runs_off_the_ui_thread_and_reports_any_failure(self):
         from src import update_window as UW

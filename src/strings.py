@@ -57,6 +57,8 @@ _TEXT = {
     "key.retry": "That key doesn't open the settings.\n\nTry again?",
     "key.show": "Show",
     "key.hide": "Hide",
+    "msg.updateFailed": "The last update failed: {0}",
+    "msg.updateKept": "Files that couldn't be put back are in:\n{0}",
     "msg.encryptFail": "Some files could not be rewritten (in use, or encrypted with another key):\n\n{0}",
     "recovery.title": "DisplayDesktop Recovery",
     "recovery.unreadable": "Some settings files can't be read (see below). Quit, recreate them (they are "

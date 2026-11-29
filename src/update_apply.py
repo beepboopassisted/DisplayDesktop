@@ -1,19 +1,33 @@
 """Finishes Update Now in a process of its own, once the app has quit (selfupdate.start copies this file
 into the update folder and runs it there; it imports nothing of the app, whose files it replaces):
 
-    python -I -S -B update_apply.py <pid> <app folder> <update folder> (<app command...> | --no-start)
-    python -I -S -B update_apply.py --restart-after <helper pid> <app folder> <app command...>
+    python -I -S -B update_apply.py <pid> <app folder> <update folder> <app command...>
+    python -I -S -B update_apply.py --elevated <pid> <app folder> <zip> <sha256>   (as administrator)
+    python -I -S -B update_apply.py --restart-after <pid> <app folder> <update folder> <app command...>
+                                                                    (not elevated; the helper's handle on stdin)
 
-Waits for process <pid> (the app) to end, then does what <update folder>/plan.json says ("mode"):
+<update folder> = <data folder>/.update (never in the app folder). Waits for process <pid> (the app) to end, then
+does what <update folder>/plan.json says ("mode"):
 - "files": puts each new file (<update folder>/new/<path>, listed with the old files to remove) into the app
-  folder, keeping every file it replaces or removes in <update folder>/old/ until all are done;
-- "elevate" (run as administrator): copies <update folder>/new (in %TEMP%) into <app folder>/.update first,
-  then the same swap;
+  folder, keeping every file it replaces or removes in <update folder>/old/ until all are done (moved, or copied
+  when the two folders are on different drives);
 - "git": fast-forwards the app folder's git clone to the release's commit ("target"; `git merge --ff-only`).
-Any failure leaves the old version (the swap puts every file back; a fast-forward is all or nothing). Then the
-app is started again with <app command> (the new version, or the old one after a failure); --no-start leaves
-that to the --restart-after process (the app must never run as administrator). The update folder is deleted
-(after a failure "failed.txt" stays in it: why).
+--elevated (the app's own copy of this file, in the protected app folder) works in memory: it reads <zip> ONCE
+(a user program can change the update folder: what is checked is what is installed), refuses it unless its
+SHA-256 is <sha256>, unpacks it (every file inside one top folder, safe paths) and makes the same swap (files
+the release no longer has in OWN_DIRS removed), the replaced files kept in memory until done. It writes nothing
+anywhere but the swapped files (never in the update folder: a link planted there would redirect an
+administrator's writes); its failure is its exit code (ELEVATED_FAILED); only files that couldn't even be put
+back are written, to <app folder>/.update/old. It never starts the app: --restart-after (not elevated) reads the
+helper's process handle from its stdin, waits for it to end, deletes <update folder> (the zip), writes the
+helper's failure there and starts the app (never as administrator, never while the app still runs); nothing on
+stdin: it deletes <update folder> and ends.
+Any failure leaves the old version (the swap puts every file back; a fast-forward is all or nothing) and the
+update folder with "updateFailed.txt" (why: the app tells it at its next start) and old/ when it holds a file that
+couldn't be put back; everything else in it is deleted, and after a success the whole folder. Then the app is
+started again with <app command> (the new version, or the old one after a failure). An app that doesn't quit
+within WAIT_MS: nothing is touched, no second copy is started ("the app did not quit"); a restarter whose helper
+outlives its wait doesn't start the app either.
 """
 import json
 import os
@@ -21,20 +35,67 @@ import sys
 
 WAIT_MS = 120_000  # the app's exit (DisplayDesktop shows every hidden window first)
 STAGE = ".update"
+OWN_DIRS = ("src", "README.images")  # (as selfupdate.OWN_DIRS)
+MAX_FILES, MAX_UNPACKED = 2000, 64 << 20
+ELEVATED_FAILED = {  # (--elevated) exit code -> why (the restarter writes it: the elevated helper writes no file)
+    1: "the update failed",
+    2: "the app did not quit",
+    3: "the downloaded release was changed after it was checked",
+    4: "the downloaded release is not this app's release",
+    5: "a file in the app folder couldn't be replaced",
+    6: "a file in the app folder couldn't be put back; the old files are in {kept}",
+}
 
 
-def wait_for(pid: int, ms: int = WAIT_MS) -> None:
-    import ctypes
-    k = ctypes.WinDLL("kernel32", use_last_error=True)
-    k.OpenProcess.restype, k.OpenProcess.argtypes = ctypes.c_void_p, [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
-    k.WaitForSingleObject.restype, k.WaitForSingleObject.argtypes = ctypes.c_ulong, [ctypes.c_void_p, ctypes.c_ulong]
-    k.CloseHandle.argtypes = [ctypes.c_void_p]
+_K = None  # kernel32, declared once
+
+
+def _kernel32():
+    global _K
+    if _K is None:
+        import ctypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.OpenProcess.restype, k.OpenProcess.argtypes = ctypes.c_void_p, [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+        k.WaitForSingleObject.restype = ctypes.c_ulong
+        k.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        k.CloseHandle.restype, k.CloseHandle.argtypes = ctypes.c_int, [ctypes.c_void_p]
+        k.GetStdHandle.restype, k.GetStdHandle.argtypes = ctypes.c_void_p, [ctypes.c_ulong]
+        k.ReadFile.restype = ctypes.c_int
+        k.ReadFile.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+                               ctypes.c_void_p]
+        k.GetExitCodeProcess.restype = ctypes.c_int
+        k.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+        _K = k
+    return _K
+
+
+def _wait(handle, ms: int) -> bool:
+    """True: it ended (WAIT_OBJECT_0); False: timed out or failed."""
+    return _kernel32().WaitForSingleObject(handle, ms) == 0
+
+
+def wait_for(pid: int, ms: int = WAIT_MS) -> bool:
+    """True once process `pid` has ended (or was gone already); False: still running after `ms`."""
+    k = _kernel32()
     h = k.OpenProcess(0x00100000, 0, pid)  # SYNCHRONIZE (gone already: nothing to wait for)
-    if h:
-        try:
-            k.WaitForSingleObject(h, ms)
-        finally:
-            k.CloseHandle(h)
+    if not h:
+        return True
+    try:
+        return _wait(h, ms)
+    finally:
+        k.CloseHandle(h)
+
+
+def _move(src: str, dst: str) -> None:
+    """os.replace, or a copy then a delete when the folders are on different drives."""
+    try:
+        os.replace(src, dst)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 17:  # ERROR_NOT_SAME_DEVICE
+            raise
+        import shutil
+        shutil.copy2(src, dst)
+        os.remove(src)
 
 
 def _inside(folder: str, rel: str) -> str:
@@ -55,18 +116,18 @@ def apply(folder: str, stage: str) -> None:
             target, keep = _inside(folder, rel), _inside(old, rel)
             if os.path.isfile(target):
                 os.makedirs(os.path.dirname(keep), exist_ok=True)
-                os.replace(target, keep)
+                _move(target, keep)
                 moved.append((target, keep))
         for rel in plan["files"]:
             target, keep, src = _inside(folder, rel), _inside(old, rel), _inside(new, rel)
             os.makedirs(os.path.dirname(target), exist_ok=True)
             if os.path.lexists(target):
                 os.makedirs(os.path.dirname(keep), exist_ok=True)
-                os.replace(target, keep)
+                _move(target, keep)
                 moved.append((target, keep))
             else:
                 moved.append((target, None))
-            os.replace(src, target)
+            _move(src, target)
     except BaseException:
         for target, keep in reversed(moved):
             try:
@@ -74,23 +135,168 @@ def apply(folder: str, stage: str) -> None:
                     if os.path.lexists(target):
                         os.remove(target)
                 else:
-                    os.replace(keep, target)
+                    _move(keep, target)
             except OSError:
                 pass
         raise
 
 
-def apply_elevated(folder: str, stage: str) -> str:
-    """(As administrator) the new files from `stage` (in %TEMP%) copied into <folder>/.update (same drive as the
-    app: the swap only moves files), then the swap. Returns that folder (removed by the caller)."""
-    import shutil
-    local = os.path.join(folder, STAGE)
-    shutil.rmtree(local, ignore_errors=True)
-    os.makedirs(local)
-    shutil.copytree(os.path.join(stage, "new"), os.path.join(local, "new"))
-    shutil.copyfile(os.path.join(stage, "plan.json"), os.path.join(local, "plan.json"))
-    apply(folder, local)
-    return local
+class Changed(ValueError):
+    """The zip isn't the one the app checked."""
+
+
+class NotPutBack(OSError):
+    """A swap failed and some old files couldn't be put back: kept in <app folder>/.update/old."""
+
+
+def _write(target: str, data: bytes) -> None:
+    tmp = target + ".update-new"  # (a moment only: a file is replaced whole or not at all)
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def read_release(zpath: str, sha256: str) -> dict:
+    """{path: bytes} of the release zip at `zpath`, read ONCE: refused (Changed) unless those bytes have
+    `sha256`; ValueError when it isn't safe to unpack or isn't this app's release."""
+    import hashlib
+    import io
+    import zipfile
+    with open(zpath, "rb") as fh:
+        data = fh.read(MAX_UNPACKED + 1)
+    if len(data) > MAX_UNPACKED or hashlib.sha256(data).hexdigest() != sha256.lower():
+        raise Changed("the downloaded release was changed after it was checked")
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            infos = [i for i in z.infolist() if not i.is_dir()]
+            if not infos or len(infos) > MAX_FILES or sum(i.file_size for i in infos) > MAX_UNPACKED:
+                raise ValueError("the zip's size is wrong")
+            top = infos[0].filename.split("/", 1)[0]
+            files = {}
+            for i in infos:
+                if not i.filename.startswith(top + "/"):
+                    raise ValueError(f"unexpected file in the zip: {i.filename!r}")
+                rel = i.filename[len(top) + 1:]
+                _inside(".", rel)  # (safe paths only)
+                files[rel] = z.read(i)  # (CRC checked)
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f"the zip is damaged ({exc})") from exc
+    if f"{top}.pyw" not in files:
+        raise ValueError("the zip is not this app's release")
+    return files
+
+
+def swap_in_memory(folder: str, files: dict, remove: list) -> None:
+    """The swap, old files kept in memory: on any failure every file goes back; those that can't are written to
+    <folder>/.update/old (NotPutBack)."""
+    done = []  # (path in the app folder, its old bytes or None: there was none)
+    try:
+        for rel in remove:
+            target = _inside(folder, rel)
+            if os.path.isfile(target):
+                with open(target, "rb") as fh:
+                    old = fh.read()
+                os.remove(target)
+                done.append((target, old))
+        for rel in sorted(files):
+            target = _inside(folder, rel)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            old = None
+            if os.path.lexists(target):
+                with open(target, "rb") as fh:
+                    old = fh.read()
+            done.append((target, old))
+            _write(target, files[rel])
+    except BaseException:
+        lost = []
+        for target, old in reversed(done):
+            try:
+                if old is None:
+                    if os.path.lexists(target):
+                        os.remove(target)
+                else:
+                    _write(target, old)
+            except OSError:
+                if old is not None:
+                    lost.append((target, old))
+        if lost:
+            kept = os.path.join(folder, STAGE, "old")
+            for target, old in lost:
+                try:
+                    dest = os.path.join(kept, os.path.relpath(target, folder))
+                    os.makedirs(os.path.dirname(dest), exist_ok=True)
+                    with open(dest, "wb") as fh:
+                        fh.write(old)
+                except OSError:
+                    pass
+            raise NotPutBack(f"some old files couldn't be put back: they are in {kept}")
+        raise
+
+
+def apply_elevated(folder: str, zpath: str, sha256: str) -> None:
+    """(As administrator) The release read once and checked against `sha256` (read_release), then swapped in
+    from memory (files the release no longer has in OWN_DIRS removed)."""
+    files = read_release(zpath, sha256)
+    remove = []
+    for own in OWN_DIRS:
+        for dirpath, dirnames, filenames in os.walk(os.path.join(folder, own)):
+            dirnames[:] = [d for d in dirnames if d != "__pycache__"]
+            for f in filenames:
+                rel = os.path.relpath(os.path.join(dirpath, f), folder).replace(os.sep, "/")
+                if rel not in files:
+                    remove.append(rel)
+    swap_in_memory(folder, files, sorted(remove))
+
+
+def elevated_exit_code(exc: BaseException) -> int:
+    if isinstance(exc, Changed):
+        return 3
+    if isinstance(exc, NotPutBack):
+        return 6
+    if isinstance(exc, ValueError):
+        return 4
+    if isinstance(exc, OSError):
+        return 5
+    return 1
+
+
+def elevated_failure(code: int, folder: str) -> str:
+    """The elevated helper's exit code in words."""
+    return ELEVATED_FAILED.get(code, ELEVATED_FAILED[1]).format(kept=os.path.join(folder, STAGE, "old"))
+
+
+def wait_handle_from_stdin(ms: int) -> tuple:
+    """(--restart-after) The elevated helper's process handle, as a number on stdin, waited for: (True, its exit
+    code) it ended, (False, None) still running after `ms`, (None, None) no handle came (it never started)."""
+    import ctypes
+    k = _kernel32()
+    stdin = k.GetStdHandle(ctypes.c_ulong(-10 & 0xFFFFFFFF))  # STD_INPUT_HANDLE
+    data, buf, got = b"", ctypes.create_string_buffer(64), ctypes.c_ulong()
+    while stdin and b"\n" not in data and len(data) < 64 and k.ReadFile(stdin, buf, 64, ctypes.byref(got), None) \
+            and got.value:
+        data += buf.raw[:got.value]
+    try:
+        handle = int(data.strip() or 0)
+    except ValueError:
+        return None, None
+    if not handle:
+        return None, None
+    try:
+        if not _wait(handle, ms):
+            return False, None
+        code = ctypes.c_ulong(1)
+        if not k.GetExitCodeProcess(handle, ctypes.byref(code)):
+            code.value = 1
+        return True, code.value
+    finally:
+        k.CloseHandle(handle)
 
 
 def apply_git(folder: str, target: str) -> None:
@@ -112,41 +318,88 @@ def start_app(folder: str, cmd: list) -> None:
                      close_fds=True, creationflags=0x00000008 | 0x00000200)  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
 
 
+def _why(exc: BaseException) -> str:
+    """The failure in words (an OSError's text, never "[WinError n]")."""
+    if isinstance(exc, OSError) and exc.strerror:
+        return f"{exc.strerror}: {exc.filename}" if exc.filename else exc.strerror
+    return str(exc) or type(exc).__name__
+
+
+def _has_files(folder: str) -> bool:
+    return any(files for _, _, files in os.walk(folder))
+
+
+def _report(stage: str, failed: str) -> None:
+    """After a failure: `stage` keeps only updateFailed.txt (why) and old/ when it holds a file that couldn't be put
+    back."""
+    import shutil
+    try:
+        names = os.listdir(stage)
+    except OSError:
+        names = []
+    for name in names:
+        path = os.path.join(stage, name)
+        if name == "old" and _has_files(path):
+            continue
+        if os.path.isdir(path):
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+    try:
+        os.makedirs(stage, exist_ok=True)
+        with open(os.path.join(stage, "updateFailed.txt"), "w", encoding="utf-8") as fh:
+            fh.write(failed + "\n")
+    except OSError:
+        pass
+
+
 def main(argv) -> int:
+    import shutil
     if argv[1] == "--restart-after":  # (not elevated: the elevated helper's end, then the app)
-        helper, folder, cmd = int(argv[2]), argv[3], argv[4:]
-        wait_for(helper, 4 * WAIT_MS)
-        start_app(folder, cmd)
+        pid, folder, stage, cmd = int(argv[2]), argv[3], argv[4], argv[5:]
+        ended, code = wait_handle_from_stdin(4 * WAIT_MS)
+        failed = None
+        if ended is False:
+            failed = "the update did not finish in time"
+        elif ended and code:
+            failed = elevated_failure(code, folder)
+        shutil.rmtree(stage, ignore_errors=True)
+        if failed is not None:
+            _report(stage, failed)
+        if ended and wait_for(pid, 0):  # (never while the helper may still swap, nor while the app still runs)
+            start_app(folder, cmd)
+        return 0
+    if argv[1] == "--elevated":  # (writes nothing but the swap: its exit code says how it went)
+        pid, folder, zpath, sha256 = int(argv[2]), argv[3], argv[4], argv[5]
+        if not wait_for(pid):
+            return 2
+        try:
+            apply_elevated(folder, zpath, sha256)
+        except Exception as exc:  # noqa: BLE001 - every failure leaves the old version in place, and says why
+            return elevated_exit_code(exc)
         return 0
     pid, folder, stage, cmd = int(argv[1]), argv[2], argv[3], argv[4:]
-    no_start = cmd == ["--no-start"]
-    wait_for(pid)
-    failed, extra = None, None
-    try:
-        with open(os.path.join(stage, "plan.json"), encoding="utf-8") as fh:
-            how = json.load(fh).get("mode", "files")
-        if how == "git":
-            with open(os.path.join(stage, "plan.json"), encoding="utf-8") as fh:
-                apply_git(folder, json.load(fh)["target"])
-        elif how == "elevate":
-            extra = os.path.join(folder, STAGE)  # (removed after, also when the copy fails half way)
-            apply_elevated(folder, stage)
-        else:
-            apply(folder, stage)
-    except Exception as exc:  # noqa: BLE001 - every failure leaves the old version in place, and says why
-        failed = f"{type(exc).__name__}: {exc}"
-    import shutil
-    if extra:
-        shutil.rmtree(extra, ignore_errors=True)
-    if failed is None:
-        shutil.rmtree(stage, ignore_errors=True)
+    failed = None
+    if not wait_for(pid):  # (the app still runs: nothing is touched, and no second copy is started)
+        failed, cmd = "the app did not quit", []
     else:
         try:
-            with open(os.path.join(stage, "failed.txt"), "w", encoding="utf-8") as fh:
-                fh.write(failed + "\n")
-        except OSError:
-            pass
-    if cmd and not no_start:
+            with open(os.path.join(stage, "plan.json"), encoding="utf-8") as fh:
+                plan = json.load(fh)
+            if plan.get("mode", "files") == "git":
+                apply_git(folder, plan["target"])
+            else:
+                apply(folder, stage)
+        except Exception as exc:  # noqa: BLE001 - every failure leaves the old version in place, and says why
+            failed = _why(exc)
+    if failed is None:
+        shutil.rmtree(stage, ignore_errors=True)
+    else:  # (the data folder's update folder: told at the next start)
+        _report(stage, failed)
+    if cmd:
         start_app(folder, cmd)
     return 0 if failed is None else 1
 

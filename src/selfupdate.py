@@ -3,14 +3,17 @@
 
 - FILES (a copy it can write): `prepare` downloads the release zip (only this project's zip for that version,
   update.zip_url; its size as GitHub lists it), checks it (an intact zip, every file inside a DisplayDesktop/
-  folder, safe paths, the launcher there, its version the one wanted), unpacks it into <app>/.update/new/
+  folder, safe paths, the launcher there, its version the one wanted), unpacks it into <data folder>/.update/new/
   and writes the plan (files to put in; files the release no longer has in the folders it owns, to remove).
 - GIT (a git clone on main, no local changes, an origin): `prepare` fetches origin's tags and checks the
   release's tag holds that version and fast-forwards this clone; the plan is that commit. Another branch,
   local changes, no git or no fast-forward: the manual download (a developer's copy is never overwritten).
-- ELEVATE (a folder it can't write, e.g. Program Files): as FILES, unpacked into a folder in %TEMP%; the swap
-  is made by the helper started as administrator (Windows asks once: UAC), which first copies the new files
-  into <app>/.update; the app is started again NOT elevated (a second helper, not elevated, waits for it).
+- ELEVATE (a folder it can't write, e.g. Program Files): only the checked zip in <data folder>/.update; the
+  swap is made by the helper started as administrator (Windows asks once: UAC), which reads the zip once into
+  memory, checks it and unpacks it from there (a user program can change the update folder); the app is
+  started again NOT elevated (a second helper, not elevated, waits for it and tells a failure).
+The update folder is <data folder>/.update (the settings folder), never in the app folder; a failed update
+leaves updateFailed.txt there, told once at the next start (take_failure).
 Nothing in the app folder changes until the app has quit: `start` runs update_apply.py (copied into the
 update folder) in a process of its own and the app quits through its normal exit (every hidden window
 shown); the helper waits for it, swaps the files or fast-forwards (all or nothing) and starts the app again
@@ -24,7 +27,7 @@ import os
 from . import update
 
 PRODUCT = "DisplayDesktop"
-STAGE = ".update"  # in the app folder: the zip, new/ (unpacked), plan.json, update_apply.py, old/ while applying
+STAGE = ".update"  # in the data folder: the zip, new/ (unpacked), plan.json, update_apply.py, old/, updateFailed.txt
 OWN_DIRS = ("src", "README.images")  # folders the release owns whole: a file it no longer has there is removed
 MAX_FILES, MAX_UNPACKED = 2000, 64 << 20
 FILES, GIT, ELEVATE = "files", "git", "elevate"
@@ -35,6 +38,11 @@ CREATE_NO_WINDOW, DETACHED = 0x08000000, 0x00000008 | 0x00000200  # (DETACHED_PR
 def app_folder() -> str:
     from . import startup
     return startup.REPO_DIR
+
+
+def data_folder() -> str:
+    from . import paths
+    return paths.data_dir()
 
 
 def git(folder: str, *args: str, timeout: float = 30):
@@ -51,31 +59,51 @@ def git(folder: str, *args: str, timeout: float = 30):
         raise OSError(f"git took too long ({' '.join(args[:2])})") from exc
 
 
+def _writable(folder: str) -> str:
+    """"yes"; "denied" (access denied on a local fixed drive: administrator rights fix it); "no" (anything else:
+    a read-only share or medium, a locked file...)."""
+    probe = os.path.join(folder, f".update-write-test-{os.getpid()}")
+    try:
+        with open(probe, "wb"):
+            pass
+        os.remove(probe)
+        return "yes"
+    except PermissionError:
+        return "denied" if _local_fixed(folder) else "no"
+    except OSError:
+        return "no"
+
+
+def _local_fixed(folder: str) -> bool:
+    from . import native as N
+    root = os.path.splitdrive(os.path.abspath(folder))[0]
+    return bool(root) and not root.startswith("\\\\") and N.is_fixed_drive(root + "\\")
+
+
 def mode(folder: str | None = None) -> tuple[str | None, str | None]:
     """How this copy updates itself: (FILES / GIT / ELEVATE, None), or (None, why it can't: the manual download)."""
     folder = folder or app_folder()
     if not os.path.isfile(os.path.join(folder, f"{PRODUCT}.pyw")):
         return None, "its files are not where they should be"
+    writable = _writable(folder)
     if os.path.exists(os.path.join(folder, ".git")):
         try:
             branch = git(folder, "rev-parse", "--abbrev-ref", "HEAD")
             if branch.returncode or branch.stdout.strip() != "main":
                 return None, f"this git clone is on {branch.stdout.strip() or 'no branch'}, not main"
-            if git(folder, "status", "--porcelain", "--untracked-files=no").stdout.strip():
+            status = git(folder, "status", "--porcelain", "--untracked-files=no")
+            if status.returncode:
+                return None, f"git can't tell whether this clone has local changes ({_last_line(status)})"
+            if status.stdout.strip():
                 return None, "this git clone has local changes"
             if git(folder, "remote", "get-url", "origin").returncode:
                 return None, "this git clone has no origin"
         except OSError as exc:
             return None, f"this copy is a git clone and {exc}"
-        return GIT, None
-    probe = os.path.join(folder, ".update-write-test")
-    try:
-        with open(probe, "wb"):
-            pass
-        os.remove(probe)
-    except OSError:
+        return (GIT, None) if writable == "yes" else (None, "its folder can't be written")
+    if writable == "denied":
         return ELEVATE, None
-    return FILES, None
+    return (FILES, None) if writable == "yes" else (None, "its folder can't be written")
 
 
 def why_not(folder: str | None = None) -> str | None:
@@ -144,9 +172,32 @@ def plan(folder: str, rels: list[str]) -> dict:
     return {"mode": FILES, "files": sorted(rels), "remove": sorted(remove)}
 
 
-def _temp_stage() -> str:
-    import tempfile
-    return os.path.join(tempfile.gettempdir(), f"{PRODUCT}-update-{os.getpid()}")
+def stage_folder() -> str:
+    """The update folder: <data folder>/.update (never in the app folder)."""
+    return os.path.join(data_folder(), STAGE)
+
+
+def take_failure():
+    """The last update's failure, once (told at the start after it): (why, the folder holding files that
+    couldn't be put back, or None). Its updateFailed.txt is removed, and the update folder too unless old/ holds a
+    file. None: no failed update."""
+    import shutil
+    stage = stage_folder()
+    note = os.path.join(stage, "updateFailed.txt")
+    try:
+        with open(note, encoding="utf-8", errors="replace") as fh:
+            why = fh.read().strip() or "?"
+    except OSError:
+        return None
+    try:
+        os.remove(note)
+    except OSError:
+        pass
+    old = os.path.join(stage, "old")
+    if any(files for _, _, files in os.walk(old)):
+        return why, old
+    shutil.rmtree(stage, ignore_errors=True)
+    return why, None
 
 
 def _write_plan(stage: str, p: dict) -> None:
@@ -156,6 +207,11 @@ def _write_plan(stage: str, p: dict) -> None:
         json.dump(p, fh)
     shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "update_apply.py"),
                     os.path.join(stage, "update_apply.py"))
+
+
+def _last_line(r) -> str:
+    lines = (r.stderr or r.stdout or "").strip().splitlines()
+    return lines[-1] if lines else "?"
 
 
 def prepare(latest, folder: str | None = None, fetch_zip=None, how: str | None = None) -> str:
@@ -171,18 +227,24 @@ def prepare(latest, folder: str | None = None, fetch_zip=None, how: str | None =
         return _prepare_git(latest, folder)
     if latest.url != update.zip_url(latest.version):
         raise OSError("the release has no zip to update from")
-    stage = os.path.join(folder, STAGE) if how == FILES else _temp_stage()
-    return _prepare_files(latest, folder, stage, fetch_zip, how)
+    if how == ELEVATE:
+        return _prepare_elevated(latest, fetch_zip)
+    return _prepare_files(latest, folder, stage_folder(), fetch_zip)
 
 
-def _prepare_files(latest, folder: str, stage: str, fetch_zip, how: str) -> str:
+def _download(latest, fetch_zip) -> bytes:
+    body = (fetch_zip or update.download)(latest.url)
+    if latest.size and len(body) != latest.size:
+        raise OSError(f"the download is incomplete ({len(body)} of {latest.size} bytes)")
+    return body
+
+
+def _prepare_files(latest, folder: str, stage: str, fetch_zip) -> str:
     import shutil
     import zipfile
     _clear(stage)
     try:
-        body = (fetch_zip or update.download)(latest.url)
-        if latest.size and len(body) != latest.size:
-            raise OSError(f"the download is incomplete ({len(body)} of {latest.size} bytes)")
+        body = _download(latest, fetch_zip)
         os.makedirs(os.path.join(stage, "new"))
         zpath = os.path.join(stage, f"{PRODUCT}-{latest.version}.zip")
         with open(zpath, "wb") as fh:
@@ -195,9 +257,32 @@ def _prepare_files(latest, folder: str, stage: str, fetch_zip, how: str) -> str:
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 with z.open(f"{PRODUCT}/{rel}") as src, open(dest, "wb") as out:
                     shutil.copyfileobj(src, out)
-        p = plan(folder, rels)
-        p["mode"] = how
-        _write_plan(stage, p)
+        _write_plan(stage, plan(folder, rels))
+    except BaseException:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+    return stage
+
+
+def _prepare_elevated(latest, fetch_zip) -> str:
+    """(ELEVATE) Only the checked zip, in the update folder, and its SHA-256 (taken from the downloaded bytes).
+    The elevated helper (the app's own update_apply.py, in the protected app folder) reads it once into memory,
+    refuses it unless those bytes have this hash (given on its command line: a user program can change the
+    update folder), then unpacks it from memory."""
+    import hashlib
+    import json
+    import shutil
+    stage = stage_folder()
+    _clear(stage)
+    try:
+        body = _download(latest, fetch_zip)
+        os.makedirs(stage)
+        zpath = os.path.join(stage, f"{PRODUCT}-{latest.version}.zip")
+        with open(zpath, "wb") as fh:
+            fh.write(body)
+        check_zip(zpath, latest.version)
+        with open(os.path.join(stage, "plan.json"), "w", encoding="utf-8") as fh:
+            json.dump({"mode": ELEVATE, "zip": zpath, "sha256": hashlib.sha256(body).hexdigest()}, fh)
     except BaseException:
         shutil.rmtree(stage, ignore_errors=True)
         raise
@@ -205,22 +290,34 @@ def _prepare_files(latest, folder: str, stage: str, fetch_zip, how: str) -> str:
 
 
 def _prepare_git(latest, folder: str) -> str:
-    """Fetches origin's tags; the release's tag must hold that version and fast-forward this clone."""
+    """Fetches only the release's tag from origin, into a ref of its own (the clone's own tags never change); it
+    must hold that version, fast-forward this clone and not overwrite an untracked file of it."""
     import shutil
     tag = latest.version
-    r = git(folder, "fetch", "--tags", "--force", "origin", timeout=GIT_TIMEOUT_S)
-    if r.returncode:
-        raise OSError(f"git fetch failed: {(r.stderr or r.stdout).strip().splitlines()[-1:] or ['?']}")
-    r = git(folder, "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}")
-    target = r.stdout.strip()
-    if r.returncode or not target:
-        raise OSError(f"this clone's origin has no release {tag}")
+    ref = f"refs/update-check/{tag}"
+    r = git(folder, "fetch", "--no-tags", "origin", f"+refs/tags/{tag}:{ref}", timeout=GIT_TIMEOUT_S)
+    try:
+        if r.returncode:
+            if "couldn't find remote ref" in (r.stderr or ""):
+                raise OSError(f"this clone's origin has no release {tag}")
+            raise OSError(f"git fetch failed: {_last_line(r)}")
+        r = git(folder, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+        target = r.stdout.strip()
+        if r.returncode or not target:
+            raise OSError(f"this clone's origin has no release {tag}")
+    finally:
+        git(folder, "update-ref", "-d", ref)
     if git(folder, "merge-base", "--is-ancestor", "HEAD", target).returncode:
         raise OSError(f"this git clone can't be fast-forwarded to {tag}")
     found = _version_in(git(folder, "show", f"{target}:src/__init__.py").stdout)
     if update.parse(found) != update.parse(tag):
         raise OSError(f"the release {tag} holds version {found}")
-    stage = _temp_stage()
+    added = set(git(folder, "diff", "-z", "--name-only", "--diff-filter=A", "HEAD", target).stdout.split("\0"))
+    untracked = set(git(folder, "ls-files", "-z", "--others", "--exclude-standard").stdout.split("\0"))
+    clash = sorted((added & untracked) - {""})
+    if clash:
+        raise OSError(f"this git clone has files the release adds: {', '.join(clash[:3])}")
+    stage = stage_folder()
     _clear(stage)
     try:
         os.makedirs(stage)
@@ -231,21 +328,37 @@ def _prepare_git(latest, folder: str) -> str:
     return stage
 
 
-def helper_command(stage: str, pid: int | None = None, start_app: bool = True) -> list[str]:
-    """The process that finishes the update: update_apply.py from the update folder (never the app's own copy,
-    which it replaces), told this process, the app folder and how to start the app again."""
-    from . import startup
-    args = [startup.pythonw_command(), "-I", "-S", "-B", os.path.join(stage, "update_apply.py"),
-            str(os.getpid() if pid is None else pid), app_folder(), stage]
-    return args + (startup.app_command() if start_app else ["--no-start"])
+def _own_script() -> str:
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "update_apply.py")
 
 
-def restarter_command(helper_pid: int) -> list[str]:
-    """(ELEVATE) Not elevated: waits for the elevated helper, then starts the app (never as administrator)."""
+def helper_command(stage: str, pid: int | None = None) -> list[str]:
+    """(FILES / GIT) The process that finishes the update: update_apply.py from the update folder (never the
+    app's own copy, which it replaces), told this process, the app folder and how to start the app again."""
     from . import startup
-    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "update_apply.py")
-    return [startup.pythonw_command(), "-I", "-S", "-B", script, "--restart-after", str(helper_pid),
-            app_folder(), *startup.app_command()]
+    return [startup.pythonw_command(), "-I", "-S", "-B", os.path.join(stage, "update_apply.py"),
+            str(os.getpid() if pid is None else pid), app_folder(), stage, *startup.app_command()]
+
+
+def elevated_command(stage: str, pid: int | None = None) -> list[str]:
+    """(ELEVATE) Run as administrator: the app's own update_apply.py (in the protected app folder, read before
+    it is replaced), the zip in %TEMP% and its hash (the command line can't be changed afterwards)."""
+    import json
+    from . import startup
+    with open(os.path.join(stage, "plan.json"), encoding="utf-8") as fh:
+        p = json.load(fh)
+    return [startup.pythonw_command(), "-I", "-S", "-B", _own_script(), "--elevated",
+            str(os.getpid() if pid is None else pid), app_folder(), p["zip"], p["sha256"]]
+
+
+def restarter_command(stage: str, pid: int | None = None) -> list[str]:
+    """(ELEVATE) Not elevated: reads the elevated helper's process handle from its stdin, waits for it to end,
+    deletes `stage` (the zip), passes on the helper's failure, then starts the app (never as administrator, never
+    while this process `pid` still runs)."""
+    from . import startup
+    return [startup.pythonw_command(), "-I", "-S", "-B", _own_script(), "--restart-after",
+            str(os.getpid() if pid is None else pid), app_folder(), stage,
+            *startup.app_command()]
 
 
 def _plan_mode(stage: str) -> str:
@@ -254,45 +367,111 @@ def _plan_mode(stage: str) -> str:
         return json.load(fh).get("mode", FILES)
 
 
-def start(stage: str, run_elevated=None) -> None:
-    """Starts the helper (as administrator for ELEVATE: Windows asks; a refusal raises OSError, nothing
-    changed), then quits the app (its normal exit; the helper waits for it)."""
+def start(stage: str, run_elevated=None, hwnd: int = 0) -> None:
+    """Starts the helper, then quits the app (its normal exit; the helper waits for it). ELEVATE: the restarter
+    first (not elevated; a failure here: OSError, nothing started), then the helper as administrator (Windows
+    asks, over `hwnd`; a "no": OSError, the restarter ends, nothing changed), whose process handle goes to the
+    restarter (a handle: a process id of an elevated process may not be openable; SYNCHRONIZE and its exit code
+    only, so the restarter can't be used to reach into the elevated process). That hand-over failing: OSError and the app keeps
+    running (the restarter ends and removes the zip; the helper gives up when the app doesn't quit)."""
     import subprocess
     from . import app
-    if _plan_mode(stage) == ELEVATE:
-        cmd = helper_command(stage, start_app=False)
-        helper_pid = (run_elevated or _run_elevated)(cmd)
-        restarter = restarter_command(helper_pid)
-        # (the restarter runs this copy's update_apply.py: the helper replaces it only after the app is gone,
-        # and the restarter has read it by then)
-        subprocess.Popen(restarter, cwd=app_folder(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, close_fds=True, creationflags=DETACHED)
-    else:
+    if _plan_mode(stage) != ELEVATE:
         subprocess.Popen(helper_command(stage), cwd=app_folder(), stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True,
                          creationflags=DETACHED)
+        app.signal_quit()
+        return
+    restarter = subprocess.Popen(restarter_command(stage), cwd=app_folder(), stdin=subprocess.PIPE,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True,
+                                 creationflags=DETACHED)
+    try:
+        helper = (run_elevated or _run_elevated)(elevated_command(stage), hwnd)
+    except BaseException:
+        restarter.stdin.close()  # (it reads nothing and ends)
+        raise
+    try:
+        restarter.stdin.write(b"%d\n" % _give_handle(helper, restarter.pid))
+    finally:
+        try:
+            restarter.stdin.close()
+        finally:
+            _close(helper)
     app.signal_quit()
 
 
-def _run_elevated(cmd: list[str]) -> int:
-    """Starts `cmd` as administrator (ShellExecuteEx "runas": the UAC prompt); its process id. OSError when it
-    can't start or the user says no."""
+_DUP = None  # DuplicateHandle, declared on first use
+
+
+def _give_handle(handle: int, pid: int) -> int:
+    """`handle` duplicated into process `pid` able only to wait for it and read its exit code; its value there.
+    OSError when it can't be done."""
+    global _DUP
+    import ctypes
+    from ctypes import wintypes as w
+    from . import native as N
+    if _DUP is None:
+        _DUP = N._f(N.kernel32, "DuplicateHandle", w.BOOL, w.HANDLE, w.HANDLE, w.HANDLE, ctypes.POINTER(w.HANDLE),
+                    w.DWORD, w.BOOL, w.DWORD)
+    target = N._OpenProcess(0x0040, False, pid)  # PROCESS_DUP_HANDLE
+    if not target:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        out = w.HANDLE()
+        # (source process = this one: the -1 pseudo-handle; SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+        # never DUPLICATE_SAME_ACCESS)
+        if not _DUP(-1, handle, target, ctypes.byref(out), 0x00101000, False, 0) or not out.value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return out.value
+    finally:
+        _close(target)
+
+
+def _close(handle) -> None:
+    from . import native as N
+    if handle:
+        N.CloseHandle(handle)
+
+
+_SEI = None  # (SHELLEXECUTEINFOW, ShellExecuteExW), declared on first use
+
+
+def _declare():
+    """ShellExecuteExW, declared once (its SHELLEXECUTEINFOW type: `.argtypes[0]._type_`)."""
+    global _SEI
+    if _SEI is None:
+        import ctypes
+        from ctypes import wintypes as w
+        from . import native as N
+
+        class SHELLEXECUTEINFOW(ctypes.Structure):
+            _fields_ = [("cbSize", w.DWORD), ("fMask", ctypes.c_ulong), ("hwnd", w.HWND), ("lpVerb", w.LPCWSTR),
+                        ("lpFile", w.LPCWSTR), ("lpParameters", w.LPCWSTR), ("lpDirectory", w.LPCWSTR),
+                        ("nShow", ctypes.c_int), ("hInstApp", w.HINSTANCE), ("lpIDList", ctypes.c_void_p),
+                        ("lpClass", w.LPCWSTR), ("hkeyClass", w.HKEY), ("dwHotKey", w.DWORD), ("hIcon", w.HANDLE),
+                        ("hProcess", w.HANDLE)]
+        _SEI = N._f(N.shell32, "ShellExecuteExW", w.BOOL, ctypes.POINTER(SHELLEXECUTEINFOW))
+    return _SEI
+
+
+def _shell_execute_ex():  # (tests replace the call, never the declaration)
+    return _declare()
+
+
+def _sei_type():
+    return _declare().argtypes[0]._type_
+
+
+def _run_elevated(cmd: list[str], hwnd: int = 0) -> int:
+    """Starts `cmd` as administrator (ShellExecuteEx "runas": the UAC prompt, over `hwnd`, its answer awaited);
+    its process handle (the caller closes it). OSError when it can't start or the user says no."""
     import ctypes
     import subprocess
-    from ctypes import wintypes as w
-
-    class SHELLEXECUTEINFOW(ctypes.Structure):
-        _fields_ = [("cbSize", w.DWORD), ("fMask", ctypes.c_ulong), ("hwnd", w.HWND), ("lpVerb", w.LPCWSTR),
-                    ("lpFile", w.LPCWSTR), ("lpParameters", w.LPCWSTR), ("lpDirectory", w.LPCWSTR),
-                    ("nShow", ctypes.c_int), ("hInstApp", w.HINSTANCE), ("lpIDList", ctypes.c_void_p),
-                    ("lpClass", w.LPCWSTR), ("hkeyClass", w.HKEY), ("dwHotKey", w.DWORD), ("hIcon", w.HANDLE),
-                    ("hProcess", w.HANDLE)]
-    from . import native as N
-    shell = N._f(N.shell32, "ShellExecuteExW", w.BOOL, ctypes.POINTER(SHELLEXECUTEINFOW))
-    get_pid = N._f(N.kernel32, "GetProcessId", w.DWORD, w.HANDLE)
-    info = SHELLEXECUTEINFOW()
+    info = _sei_type()()
+    shell = _shell_execute_ex()
     info.cbSize = ctypes.sizeof(info)
-    info.fMask = 0x00000040  # SEE_MASK_NOCLOSEPROCESS
+    info.fMask = 0x00000040 | 0x00000100  # SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC
+    info.hwnd = hwnd or None
     info.lpVerb, info.lpFile = "runas", cmd[0]
     info.lpParameters = subprocess.list2cmdline(cmd[1:])
     info.lpDirectory = app_folder()
@@ -300,7 +479,4 @@ def _run_elevated(cmd: list[str]) -> int:
     if not shell(ctypes.byref(info)) or not info.hProcess:
         err = ctypes.get_last_error()
         raise OSError("permission to update was not given" if err == 1223 else f"the update couldn't start ({err})")
-    try:
-        return get_pid(info.hProcess)
-    finally:
-        N.CloseHandle(info.hProcess)
+    return info.hProcess
