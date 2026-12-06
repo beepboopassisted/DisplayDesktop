@@ -1,8 +1,10 @@
 # Tray "Edit": the Overview's look and moves over the SAVED desktops (layout.json, tray "Save") of the
 # displays attached now, on a very dark blue background, titled "Edit Saved Layout". Drag a window onto
 # another desktop (any display), drag a card title to swap two desktops or move one to another display,
-# "+" adds a desktop, the trash deletes one (its windows join the desktop next to it), a click on a card
-# makes it the desktop that display shows after Load. Every change is written to layout.json at once;
+# "+" adds a desktop, the trash deletes one (its windows join the desktop next to it), a window's
+# right-click menu moves it or deletes it from the save, a click on a card makes it the desktop that
+# display shows after Load. The Layout picker (under the legend) switches to any other saved display
+# layout (each set of displays has its own save): its displays are drawn where they were when saved. Every change is written to layout.json at once;
 # live windows are not touched (Load puts them there).
 from __future__ import annotations
 
@@ -14,6 +16,8 @@ from . import strings as L
 from .desktop_manager import MAX_DESKTOPS_PER_MONITOR, DesktopEntry, DesktopManager, MonitorEntry, WindowEntry
 from .layout import SHARED_HOSTS
 from .overview import ACCENT, CAPTION_TEXT, Overview, _a, _c, fit
+
+MF_CHECKED = 0x8
 
 # Very dark blue instead of the Overview's near-black (no mixing up the two)
 BG = (8, 14, 38)
@@ -35,15 +39,19 @@ class SavedDesktops:
 
     def __init__(self, mgr: DesktopManager, saved):
         self._mgr = mgr
+        self.real = mgr  # (the editor's Layout picker reads other saved layouts through it)
         self._load(saved)
 
     def _load(self, saved) -> None:
+        self.setup = saved.setup  # the display setup edited (layout.setup_key)
+        self.attached = saved.attached  # its displays are the ones attached now
         self.monitors = list(saved.monitors)  # SavedMonitor: device ordinal name work, in screen order
         self.shift = saved.shift
         self._by_device = {m.device: m for m in self.monitors}
         self._by_name = {m.name: m for m in self.monitors}
         self.entries: dict[int, object] = {}
         self.place: dict[int, dict] = {}  # key -> its (edited) _PLACE fields
+        self.removed: list = []  # entries deleted, written by the next _commit
         self.desks: dict[str, list[list[int]]] = {m.name: [] for m in self.monitors}
         self.showing = {k: v for k, v in saved.showing.items() if k in self._by_name}
         ordered = sorted((e for e in saved.entries if e.Display in self._by_name), key=lambda e: e.Order)
@@ -72,7 +80,7 @@ class SavedDesktops:
             for i, keys in enumerate(self.desks[m.name]):
                 number += 1
                 desktops.append(DesktopEntry(i, number, i == shown, [WindowEntry(k, self.label(k)) for k in keys]))
-            result.append(MonitorEntry(m.device, m.ordinal, desktops))
+            result.append(MonitorEntry(m.device, m.ordinal, desktops, m.name))
         return result
 
     def label(self, key: int) -> str:
@@ -180,6 +188,16 @@ class SavedDesktops:
         self._removed(name, local)
         self._commit()
 
+    def delete_window(self, key: int) -> None:
+        # The window's menu "Delete": it leaves the save (Load no longer places that window)
+        name, i = self._find(key)
+        if name is None:
+            return
+        self.desks[name][i].remove(key)
+        self.removed.append(self.entries.pop(key))
+        del self.place[key]
+        self._commit()
+
     def _removed(self, name: str, local: int) -> None:
         shown = self.showing.get(name, 0)
         if shown > local or shown >= len(self.desks[name]):
@@ -203,11 +221,12 @@ class SavedDesktops:
                     f = {key: v for key, v in p.items() if getattr(e, key) != v}
                     if f:
                         fields[e] = f
-        result = self._mgr.write_saved(fields, dict(self.showing))
+        removed, self.removed = self.removed, []
+        result = self._mgr.write_saved(fields, dict(self.showing), removed, self.setup)
         if result == 0:
             return True
         G.message_box(L.t("ed.writeFailed"), G.MB_OK | G.MB_ICONWARNING)
-        again = self._mgr.saved_layout()
+        again = self._mgr.saved_layout(self.setup)
         if not isinstance(again, int):
             self._load(again)
         return False
@@ -220,6 +239,8 @@ class LayoutEditor(Overview):
     MENU_ACTIVE = "ed.menu.shownSuffix"
     TIP_WINDOW, TIP_HEADER, TIP_ADD, TIP_TRASH = "ed.tip.window", "ov.tip.header", "ed.tip.add", "ov.tip.trash"
     CAN_GOTO = False
+    CAN_DELETE = True
+    _picker: tuple | None = None  # the Layout picker's rect (content coordinates) once laid out
     BG_COLOR, CARD_COLOR, CARD_EDGE = BG, CARD_BG, CARD_BORDER
     CHIP_COLOR, CHIP_HOVER_COLOR, CHIP_EDGE = CHIP_BG, CHIP_HOVER, CHIP_BORDER
 
@@ -244,7 +265,73 @@ class LayoutEditor(Overview):
             cls._open.close()
 
     def _notice(self) -> str:
-        return "" if self._mgr.count() else L.t("ed.nothing")
+        return "" if self._mgr.count() or not self._mgr.attached else L.t("ed.nothing")
+
+    # ---- the Layout picker: which saved display layout is edited
+
+    @staticmethod
+    def layout_name(setup: tuple, attached: bool) -> str:
+        # its displays by name ("A + B"), the one attached now marked
+        names = " + ".join(setup) if setup else L.t("ed.noDisplays")
+        return L.f("ed.layoutNow", names) if attached else names
+
+    def _picker_text(self) -> str:
+        # (the layout shown: its displays in screen order, as the rows below)
+        md = self._mgr
+        names = tuple(m.name for m in md.monitors) if len(md.monitors) == len(md.setup) else md.setup
+        return L.f("ed.layout", self.layout_name(names, md.attached))
+
+    def _top_extra(self, hdc, x0: int, y: int, max_w: int) -> int:
+        s = self.s
+        tw, th = G.measure_text(hdc, self._picker_text(), self.font(10, bold=True))
+        self._picker = (x0 + s(4), y, min(tw + s(28), max_w - s(4)), th + s(12))
+        return y + th + s(12) + s(12)
+
+    def _paint_extra(self, dc: int, sc: int) -> None:
+        if self._picker is None:
+            return
+        s = self.s
+        x, y, w, h = self._picker
+        y -= sc
+        with G.Shapes(dc) as sh:
+            sh.fill_round((x, y, x + w, y + h), s(4), _a(CHIP_HOVER if self._hover is self else CHIP_BG))
+            sh.draw_round((x, y, x + w, y + h), s(4), _a(CHIP_BORDER), s(1))
+        G.draw_text(dc, self._picker_text(), self.font(10, bold=True), (x + s(10), y, x + w - s(4), y + h),
+                    _c(CAPTION_TEXT), G.DT_LEFT | G.DT_VCENTER | G.DT_SINGLELINE | G.DT_END_ELLIPSIS)
+
+    def hit(self, x: int, y: int):
+        p = self._picker
+        if p is not None and p[0] <= x < p[0] + p[2] and p[1] <= y + self._scroll < p[1] + p[3]:
+            return ("picker", self)
+        return super().hit(x, y)
+
+    def _choose_layout(self) -> None:
+        # The picker's menu: every saved display layout (the one attached now first); the one picked is
+        # read and shown for editing
+        real = self._mgr.real
+        setups = real.saved_setups()
+        now = setups[0] if setups else ()
+        menu = G.CreatePopupMenu()
+        for i, setup in enumerate(setups, start=1):
+            G.AppendMenuW(menu, G.MF_STRING | (MF_CHECKED if setup == self._mgr.setup else 0), i,
+                          self.layout_name(setup, setup == now))
+        x, y, _, h = self._picker
+        sx, sy = G.client_to_screen(self.hwnd, x, y + h - self._scroll)
+        self._acting = True  # the menu must not close the editor
+        try:
+            chosen = G.TrackPopupMenu(menu, G.TPM_RETURNCMD | G.TPM_RIGHTBUTTON, sx, sy, 0, self.hwnd, None)
+        finally:
+            self._acting = False
+            G.DestroyMenu(menu)
+        if not 1 <= chosen <= len(setups) or setups[chosen - 1] == self._mgr.setup:
+            return
+        saved = real.saved_layout(setups[chosen - 1])
+        if isinstance(saved, int):
+            G.message_box(L.t("ed.readFailed"), G.MB_OK | G.MB_ICONWARNING)
+            return
+        self._mgr = SavedDesktops(real, saved)
+        self._scroll = 0
+        self._build()
 
     def _layout_tile(self, win: WindowEntry, b):
         # (no live preview: these are saved places, not windows)
@@ -265,6 +352,8 @@ class LayoutEditor(Overview):
             self.act(lambda: self._mgr.set_shown(item.device, item.local))
         elif kind in ("add", "trash"):
             super()._clicked(kind, item)
+        elif kind == "picker":
+            self._choose_layout()
         # (a window: nothing to go to)
 
     def _paint_tile_content(self, dc: int, t, sc: int) -> None:

@@ -776,6 +776,10 @@ class SavedLayout(Base):
         m.load_desktops()
         self.assertFalse(os.path.exists(self.layout_file), "only Save/Clear write layout.json")
 
+    def test_the_overview_s_layout_names_each_display(self):
+        m = self.manager()
+        self.assertEqual([(e.ordinal, e.name) for e in m.get_layout()], [(1, "MON-A"), (2, "MON-B")])
+
     def test_save_format(self):
         a = self.win.add("Doc - Editor", exe=r"C:\Apps\editor.exe", cls="EditorWnd")
         b = self.win.add("B", 1)
@@ -789,7 +793,10 @@ class SavedLayout(Base):
         self.assertEqual(list(data), ["Setups", "Format"])  # (the setups, then the format number)
         self.assertEqual(len(data["Setups"]), 1)
         setup = data["Setups"][0]
-        self.assertEqual(list(setup), ["Displays", "Windows", "Showing"])
+        self.assertEqual(list(setup), ["Displays", "Windows", "Showing", "Work", "Shift"])
+        self.assertEqual(setup["Work"], {"MON-A": [0, 0, 1920, 1040], "MON-B": [1920, 0, 3840, 1040]},
+                         "each display's work area when saved (Edit draws the layout when they aren't attached)")
+        self.assertEqual(setup["Shift"], [0, 0])
         self.assertEqual(setup["Displays"], list(SETUP))
         self.assertEqual(setup["Showing"], {"MON-A": 1, "MON-B": 0})
         e = next(x for x in setup["Windows"] if x["Class"] == "EditorWnd")

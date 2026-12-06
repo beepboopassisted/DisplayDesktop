@@ -217,7 +217,7 @@ WM_TEST_NEW_DESKTOP = G.WM_APP + 98  # test mode only: the overview's "+" on the
 TEST_FAIL_START_ENV = "DISPLAYDESKTOP_TEST_FAIL_START"  # test mode only: fail right after the first sync
 SYNC_TIMER = 1
 SYNC_INTERVAL_MS = 1000
-SETTLE_SYNC_MS = 250  # while windows put back at start are settling (Auto-Restore Applications On Start's delay, 0.5 s up): this often
+SETTLE_SYNC_MS = 250  # while windows put back at start are settling (Auto-Restore Applications's delay, 0.5 s up): this often
 
 ID_OVERVIEW, ID_LOAD, ID_SAVE, ID_CLEAR, ID_SETTINGS, ID_EXIT, ID_CONSOLE, \
     ID_PREV, ID_NEXT, ID_EDIT = range(1, 11)
@@ -299,7 +299,7 @@ class TrayApp(G.Window):
             console.log(f"Start menu entry {done}.")
         self.mgr = DesktopManager(win=window_api())
         self.mgr.log = console.log
-        self.mgr.restore_apps = settings.auto_restore()  # (Auto-Restore Applications On Start, in effect)
+        self.mgr.restore_apps = settings.auto_restore()  # (Auto-Restore Applications, in effect)
         self._settle_times()  # (its put-back delay: before the first sync)
         self._follow_auto_restore()  # (Windows' "restart apps" option follows it)
         self._machine_code()  # (Machine-code Scan: before the first sync)
@@ -642,14 +642,16 @@ class TrayApp(G.Window):
             settings.set("MachineCode", False)
 
     def _settle_times(self) -> None:
-        # Auto-Restore Applications On Start's slider: the manager's settle time (0 while the option is not in
+        # Auto-Restore Applications's slider: the manager's settle time (0 while the option is not in
         # effect) and the wait between starts of a packaged app's windows (the slider's time, on or off)
+        # (and Restore Applications When Displays Return, in effect: it acts at once)
         self.mgr.settle_ms = settings.settle_ms()
         self.mgr.app_settle_ms = settings.settle_ms_stored()
+        self.mgr.restore_on_return = settings.return_restore()
 
     @staticmethod
     def _follow_auto_restore() -> None:
-        # Windows' "restart apps" option follows Auto-Restore Applications On Start in effect (never raises)
+        # Windows' "restart apps" option follows Auto-Restore Applications in effect (never raises)
         try:
             if startup.follow_auto_restore(settings.auto_restore()):
                 console.log(f"Windows' restart apps option: {'on' if startup.restarts_apps() else 'off'}.")
@@ -887,7 +889,7 @@ class TrayApp(G.Window):
 
     def _sync_pace(self) -> None:
         """The sync timer: every SYNC_INTERVAL_MS, or SETTLE_SYNC_MS while windows are settling (their app may
-        still move them within Auto-Restore Applications On Start's delay: each sync puts them back)."""
+        still move them within Auto-Restore Applications's delay: each sync puts them back)."""
         ms = SETTLE_SYNC_MS if self.mgr.settling else SYNC_INTERVAL_MS
         if ms != self._sync_ms:
             self._sync_ms = ms
@@ -926,10 +928,8 @@ class TrayApp(G.Window):
                 self.on_hotkey(wp)
             return 0
         if msg == WM_TRAY:
-            event = G.loword(lp)
-            if event == G.WM_LBUTTONDBLCLK and not self.exiting:
-                _ui("Overview").toggle(self.mgr)
-            elif event == G.WM_RBUTTONUP and not self.exiting:
+            # (either button opens the menu; the Overview is its first item)
+            if G.loword(lp) in (G.WM_LBUTTONUP, G.WM_RBUTTONUP) and not self.exiting:
                 self.show_menu()
             return 0
         if msg == WM_APP_QUIT:
@@ -971,7 +971,7 @@ class TrayApp(G.Window):
             # Sign-out, shutdown or Restart Manager: one last snapshot, then bring hidden windows back
             # before the process ends
             if wp:
-                self.exit()
+                self.exit(session_end=True)
             return 0
         if self._taskbar_created and msg == self._taskbar_created:
             self._add_tray_icon()  # Explorer restarted
@@ -1040,12 +1040,20 @@ class TrayApp(G.Window):
             except BaseException:  # noqa: BLE001 - restoring the windows comes first
                 pass
 
-    def exit(self) -> None:
+    def exit(self, session_end: bool = False) -> None:
         """Ends the app: one last snapshot of where every window and desktop is (the next start
         puts it all back), then every hidden window is shown."""
         if self._ended:
             return
         self._ended = True
+        if not session_end and not getattr(self, "_fatal", False):
+            # (quit by the user (Exit, run stop, Recovery's Quit, an update): the last record says so, and
+            # the apps closed after it are not started at the next start; Windows ending the session or an
+            # error: they are)
+            try:
+                self.mgr.mark_quit()
+            except Exception:  # noqa: BLE001 - restoring the windows comes first
+                pass
         self._stop_and_restore()
         steps = [
             lambda: console.log("Exiting: all hidden windows restored; windows and desktops are put "

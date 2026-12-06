@@ -207,6 +207,7 @@ class Overview(G.Window):
     CLASS_NAME = "DisplayDesktop.Overview"
     TITLE, LEGEND, ACTIVE = "ov.title", "ov.legend", "ov.active"
     MENU_ACTIVE = "ov.menu.activeSuffix"
+    CAN_DELETE = False  # the window menu's "Delete" (Edit Saved Layout: the window leaves the save)
     TIP_WINDOW, TIP_HEADER, TIP_ADD, TIP_TRASH = "ov.tip.window", "ov.tip.header", "ov.tip.add", "ov.tip.trash"
     CAN_GOTO = True  # the move menu's "Go to this window"
     BG_COLOR, CARD_COLOR, CARD_EDGE = BG, CARD_BG, CARD_BORDER
@@ -350,6 +351,7 @@ class Overview(G.Window):
                 _, nh = G.measure_text(hdc, notice, f_notice, max_w - s(4), G.DT_WORDBREAK)
                 self.labels.append(Label(notice, (x0 + s(4), y, max_w - s(4), nh), f_notice, ACCENT, G.DT_LEFT | G.DT_WORDBREAK))
                 y += nh + s(10)
+            y = self._top_extra(hdc, x0, y, max_w)
 
             card_w, card_h = self._card_size(cw)
             add_w, add_h = s(72), s(216)
@@ -359,7 +361,9 @@ class Overview(G.Window):
             f_badge = self.font(8, bold=True)
             for mon in self._mgr.get_layout():
                 y += s(10)
-                text = "\U0001F5A5  " + L.f("ov.monitor", mon.ordinal)
+                # (its number and the display's name: which display it is)
+                text = "\U0001F5A5  " + (L.f("ov.monitorNamed", mon.ordinal, mon.name) if mon.name
+                                         else L.f("ov.monitor", mon.ordinal))
                 mw, mh = G.measure_text(hdc, text, f_mon)
                 self.labels.append(Label(text, (x0 + s(4), y, mw, mh), f_mon, WHITE, G.DT_LEFT | G.DT_SINGLELINE))
                 y += mh + s(4)
@@ -402,6 +406,14 @@ class Overview(G.Window):
     def _notice(self) -> str:
         # An extra line under the legend (none in the Overview)
         return ""
+
+    def _top_extra(self, hdc, x0: int, y: int, max_w: int) -> int:
+        # Room for more above the monitor rows (Edit's Layout picker); returns where the rows start
+        return y
+
+    def _paint_extra(self, dc: int, sc: int) -> None:
+        # Draws what _top_extra made room for
+        return
 
     def _layout_card(self, hdc, mon: MonitorEntry, desk: DesktopEntry, rect, f_header, f_badge) -> Card:
         s = self.s
@@ -790,15 +802,19 @@ class Overview(G.Window):
         cmd = 1
         for mon in self._mgr.get_layout():
             for desk in mon.desktops:
-                label = L.f("ov.menu.move", mon.ordinal, desk.global_number) + \
+                label = (L.f("ov.menu.moveNamed", mon.ordinal, desk.global_number, mon.name) if mon.name
+                         else L.f("ov.menu.move", mon.ordinal, desk.global_number)) + \
                     (L.t(self.MENU_ACTIVE) if desk.is_current else "")
                 G.AppendMenuW(menu, G.MF_STRING, cmd, label)
                 targets[cmd] = (mon.device, desk.local_index)
                 cmd += 1
-        goto = 1000
+        goto, delete = 1000, 1001
         if self.CAN_GOTO:
             G.AppendMenuW(menu, G.MF_SEPARATOR, 0, None)
             G.AppendMenuW(menu, G.MF_STRING, goto, L.t("ov.menu.goto"))
+        if self.CAN_DELETE:
+            G.AppendMenuW(menu, G.MF_SEPARATOR, 0, None)
+            G.AppendMenuW(menu, G.MF_STRING, delete, L.t("ed.menu.delete"))
         x, y, _, h = tile.rect
         sx, sy = G.client_to_screen(self.hwnd, x, y + h - self._scroll)
         self._acting = True  # the menu must not close the overview
@@ -814,6 +830,8 @@ class Overview(G.Window):
         elif chosen == goto:
             self.close()
             self._mgr.focus_window(handle)
+        elif chosen == delete and self.CAN_DELETE:
+            self.act(lambda: self._mgr.delete_window(handle))
 
     # ------------------------------------------------------------ painting
 
@@ -829,6 +847,7 @@ class Overview(G.Window):
                 if vis(lb.rect):
                     x, y, lw, lh = lb.rect
                     G.draw_text(dc, lb.text, lb.hfont, (x, y - sc, x + lw, y - sc + lh), _c(lb.color), lb.flags)
+            self._paint_extra(dc, sc)
             for row in self.rows:
                 if row is self._drop and vis(row.rect):
                     x, y, rw, rh = row.rect

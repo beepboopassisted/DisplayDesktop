@@ -1,5 +1,5 @@
 """Live UI test: Overview (layout, live previews, snapshots, clicks, drag and drop, "+", menu, scroll,
-Esc, tooltips), the Settings dialog (version link, checkboxes incl. Show Console, Use GPU Acceleration and Auto-Restore Applications On Start, Clear Desktops, Esc/Enter, test mode), slide animation (refresh-paced) and GDI/USER handle leaks. Runs in-process with real windows
+Esc, tooltips), the Settings dialog (version link, checkboxes incl. Show Console, Use GPU Acceleration and Auto-Restore Applications, Clear Desktops, Esc/Enter, test mode), slide animation (refresh-paced) and GDI/USER handle leaks. Runs in-process with real windows
 (winhelper.py) and a DesktopManager scoped to them, so none of the user's windows are touched.
 
     python -B src/tests/live_ui.py [--frames <folder>]   (saves the animation frames as one PNG)
@@ -1137,12 +1137,12 @@ def main() -> int:
                   "checkboxes show the current settings (startup off, Start menu on)")
             check(dlg.checked(SW.ID_AUTO_RESTORE) and not is_enabled(ctl[SW.ID_AUTO_RESTORE])
                   and not is_enabled(ctl[SW.ID_SETTLE]),
-                  "Start With Windows off: Auto-Restore Applications On Start shows its setting, greyed with its slider")
+                  "Start With Windows off: Auto-Restore Applications shows its setting, greyed with its slider")
             G.SendMessageW(ctl[SW.ID_STARTUP], BM_CLICK, 0, None)
             pump(50)
             check(calls[-1:] == [("startup", True)] and dlg.checked(SW.ID_STARTUP)
                   and is_enabled(ctl[SW.ID_AUTO_RESTORE]) and is_enabled(ctl[SW.ID_SETTLE]),
-                  "click Start With Windows: turned on, Auto-Restore Applications On Start and its slider usable "
+                  "click Start With Windows: turned on, Auto-Restore Applications and its slider usable "
                   "(Windows' option on already: not written)")
             answer["startup"] = False
             G.SendMessageW(ctl[SW.ID_STARTUP], BM_CLICK, 0, None)
@@ -1150,7 +1150,7 @@ def main() -> int:
             pump(50)
             check(calls[-3:] == [("startup", False), ("restart apps", False), ("startup", True)]
                   and not dlg.checked(SW.ID_STARTUP) and not is_enabled(ctl[SW.ID_AUTO_RESTORE]),
-                  f"off: Windows' option off too, Auto-Restore Applications On Start greyed; a change that fails "
+                  f"off: Windows' option off too, Auto-Restore Applications greyed; a change that fails "
                   f"shows the real state (unchecked) ({calls[-3:]})")
             G.SendMessageW(ctl[SW.ID_START_MENU], BM_CLICK, 0, None)
             pump(50)
@@ -1176,9 +1176,10 @@ def main() -> int:
             pump(50)
             check(calls[-1:] == [("gpu", True)] and dlg.checked(SW.ID_GPU), "and back on")
             rows = [N.get_window_rect(ctl[c]) for c in (SW.ID_START_MENU, SW.ID_PREVIEWS, SW.ID_GPU, SW.ID_STARTUP,
-                                                        SW.ID_AUTO_RESTORE)]
+                                                        SW.ID_RETURN_RESTORE, SW.ID_AUTO_RESTORE)]
             line, line2 = N.get_window_rect(ctl[SW.ID_RULE]), N.get_window_rect(ctl[SW.ID_RULE_ADVANCED])
-            check(N.get_title(ctl[SW.ID_AUTO_RESTORE]) == "Auto-Restore Applications On Start"
+            check(N.get_title(ctl[SW.ID_AUTO_RESTORE]) == "Auto-Restore Applications"
+                  and N.get_title(ctl[SW.ID_RETURN_RESTORE]) == "Restore Applications When Displays Return"
                   and N.get_title(ctl[SW.ID_PREVIEWS]) == "Enable Overview Previews"
                   and all(r[0] == rows[0][0] for r in rows) and all(a[3] <= b[1] for a, b in zip(rows, rows[1:]))
                   and rows[2][3] <= line[1] and line[3] <= rows[3][1]
@@ -1186,11 +1187,12 @@ def main() -> int:
                   and line2[3] <= N.get_window_rect(ctl[SW.ID_ADVANCED])[1]
                   and (line[0], line[2]) == (line2[0], line2[2]),
                   f"option rows: Add To Start Menu, Enable Overview Previews, Use GPU Acceleration, a line, "
-                  f"Start With Windows, Auto-Restore Applications On Start, its slider, the same line, Show Advanced "
+                  f"Start With Windows, Restore Applications When Displays Return, Auto-Restore Applications, "
+                  f"the slider, the same line, Show Advanced "
                   f"({rows}, lines {line} {line2})")
             next_in_z = N._f(N.user32, "GetWindow", N.H, N.H, ctypes.c_uint)  # GW_HWNDNEXT 2: the tab order
-            wanted = (SW.ID_START_MENU, SW.ID_PREVIEWS, SW.ID_GPU, SW.ID_STARTUP, SW.ID_AUTO_RESTORE,
-                      SW.ID_SETTLE, SW.ID_ADVANCED)
+            wanted = (SW.ID_START_MENU, SW.ID_PREVIEWS, SW.ID_GPU, SW.ID_STARTUP, SW.ID_RETURN_RESTORE,
+                      SW.ID_AUTO_RESTORE, SW.ID_SETTLE, SW.ID_ADVANCED)
             by_hwnd = {ctl[c]: c for c in wanted}
             tab, h = [], ctl[SW.ID_START_MENU]
             while h and len(tab) < len(wanted):
@@ -1225,7 +1227,7 @@ def main() -> int:
             pump(50)
             check(calls[-2:] == [("startup", True), ("restart apps", True)] and is_enabled(ctl[SW.ID_AUTO_RESTORE]),
                   f"Start With Windows on again: Windows' option on with it ({calls[-2:]})")
-            # Auto-Restore Applications On Start: the last option row, its hint and slider under it (above Show Advanced)
+            # Auto-Restore Applications: the last option row, its hint and slider under it (above Show Advanced)
             ar, bar, val, hint, label = (ctl[c] for c in (SW.ID_AUTO_RESTORE, SW.ID_SETTLE, SW.ID_SETTLE_VALUE,
                                                            SW.ID_SETTLE_HINT, SW.ID_SETTLE_LABEL))
             ar_rc, bar_rc, hint_rc = N.get_window_rect(ar), N.get_window_rect(bar), N.get_window_rect(hint)
@@ -1242,14 +1244,14 @@ def main() -> int:
                   f"\"Delay\" left of the slider and its time on the right, level with its track (the time SLIDER_TIME_DOWN lower), under the hint's "
                   f"start (label {label_rc}, time {N.get_window_rect(val)}, track middle {track_mid}, slider {bar_rc})")
             enabled = ctypes.windll.user32.IsWindowEnabled
-            check(N.get_title(ar) == "Auto-Restore Applications On Start"
+            check(N.get_title(ar) == "Auto-Restore Applications"
                   and N.get_title(hint) == "(Increase Delay For Slower Computers/Applications)"
                   and ar_rc[3] <= hint_rc[1] and hint_rc[3] <= bar_rc[1]
                   and bar_rc[3] <= N.get_window_rect(ctl[SW.ID_ADVANCED])[1]
                   and N.get_class(bar) == "msctls_trackbar32" and N.get_title(val) == "1.0 s"
                   and G.SendMessageW(bar, SW.TBM_GETPOS, 0, None) == 2,
-                  f"Auto-Restore Applications On Start, its hint, then its slider at 1.0 s (row {ar_rc}, hint {hint_rc}, slider {bar_rc})")
-            stored = {"AutoRestore": True, "SettleMs": 1000}
+                  f"Auto-Restore Applications, its hint, then its slider at 1.0 s (row {ar_rc}, hint {hint_rc}, slider {bar_rc})")
+            stored = {"AutoRestore": True, "ReturnRestore": False, "SettleMs": 1000}  # (the slider serves both)
             told = []
             dlg._on_settle = told.append
             with mock.patch.object(SW.settings, "get", side_effect=lambda k: stored.get(k, True)), \
@@ -1259,7 +1261,7 @@ def main() -> int:
                 check(not dlg.checked(SW.ID_AUTO_RESTORE) and stored["AutoRestore"] is False and told == [0]
                       and calls[-1:] == [("restart apps", False)]
                       and not enabled(bar) and not enabled(hint) and not enabled(val) and not enabled(label),
-                      "click Auto-Restore Applications On Start: off (no app starts, no put-back, Windows' option "
+                      "click Auto-Restore Applications: off (no app starts, no put-back, Windows' option "
                       "off), its hint and slider greyed")
                 G.SendMessageW(ar, BM_CLICK, 0, None)
                 pump(50)
@@ -1473,7 +1475,7 @@ def main() -> int:
                       and is_enabled(dlg._controls[SW.ID_CONSOLE]) and is_enabled(dlg._controls[SW.ID_GPU])
                       and is_enabled(dlg._controls[SW.ID_RECOVERY]),
                       "test mode: Start With Windows and Add To Start Menu greyed, the rest works (Auto-Restore "
-                      "Applications On Start too: it touches no registry there)")
+                      "Applications too: it touches no registry there)")
                 SW.SettingsWindow.close_open()
                 pump(50)
                 check(not dlg.hwnd and not G.dialogs, "close_open (app exit) closes it")

@@ -106,13 +106,14 @@ class TrayMenu(unittest.TestCase):
             mgr.ended = True
         mgr.snapshot.side_effect = lambda **kw: None if mgr.ended else calls.append("snapshot")  # (no-op once ended)
         mgr.write_snapshot.side_effect = lambda: calls.append("snapshot written")
+        mgr.mark_quit.side_effect = lambda: calls.append("quit marked")
         mgr.end.side_effect = end
         mgr.sync.side_effect = lambda: calls.append("sync")
         app = SimpleNamespace(exiting=False, _ended=False, mgr=mgr, hwnd=0, _stop_watch=0, _icon=0, _unreadable_skip=set(), _asking_unreadable=False,
                               _fatal=False, animator=mock.Mock(), destroy=mock.Mock(),
                               _remove_tray_icon=mock.Mock(), thread_error=None,
                               kill_timer=lambda tid: calls.append("timer stopped"))
-        app.exit = lambda: T.TrayApp.exit(app)
+        app.exit = lambda **kw: T.TrayApp.exit(app, **kw)
         app.on_fatal = lambda exc: T.TrayApp.on_fatal(app, exc)
         app._stop_and_restore = lambda: T.TrayApp._stop_and_restore(app)
         app._on_sync_timer = lambda: T.TrayApp._on_sync_timer(app)
@@ -141,6 +142,11 @@ class TrayMenu(unittest.TestCase):
         for name, run in paths.items():
             calls = self.order_of(run)
             self.assertEqual("error message" in calls, "error" in name, f"{name}: told only for an error")
+            # (quit by the user: the last record says so, its apps aren't started after a restart; Windows
+            # ending the session or an error: they are)
+            self.assertEqual("quit marked" in calls, name == "tray Exit / run stop", f"{name}: {calls}")
+            if "quit marked" in calls:
+                self.assertLess(calls.index("quit marked"), calls.index("snapshot"), f"{name}: {calls}")
             self.assertIn("timer stopped", calls, name)
             self.assertEqual(calls.count("snapshot"), 1, f"{name}: one snapshot only ({calls})")
             self.assertEqual(calls.count("end (windows shown)"), 1, name)
@@ -400,16 +406,19 @@ class TrayMenu(unittest.TestCase):
             T.TrayApp._register_hotkeys(app)
         app.balloon.assert_not_called()
 
-    def test_tray_icon_double_click_opens_overview_right_click_the_menu(self):
+    def test_tray_icon_left_and_right_click_open_the_menu(self):
         app = SimpleNamespace(exiting=False, mgr=mock.Mock(), show_menu=mock.Mock())
         with mock.patch.object(T.Overview, "toggle") as toggle:
-            T.TrayApp.on_message(app, T.WM_TRAY, 0, T.G.WM_LBUTTONDBLCLK)
-            toggle.assert_called_once_with(app.mgr)
+            T.TrayApp.on_message(app, T.WM_TRAY, 0, T.G.WM_LBUTTONUP)
+            self.assertEqual(app.show_menu.call_count, 1, "left click: the menu")
             T.TrayApp.on_message(app, T.WM_TRAY, 0, T.G.WM_RBUTTONUP)
-            app.show_menu.assert_called_once()
-            app.exiting = True  # nothing while shutting down
+            self.assertEqual(app.show_menu.call_count, 2, "right click: the menu")
             T.TrayApp.on_message(app, T.WM_TRAY, 0, T.G.WM_LBUTTONDBLCLK)
-            self.assertEqual(toggle.call_count, 1)
+            toggle.assert_not_called()
+            app.exiting = True  # nothing while shutting down
+            T.TrayApp.on_message(app, T.WM_TRAY, 0, T.G.WM_LBUTTONUP)
+            T.TrayApp.on_message(app, T.WM_TRAY, 0, T.G.WM_RBUTTONUP)
+            self.assertEqual(app.show_menu.call_count, 2)
 
     def test_nothing_runs_while_exiting_even_from_the_test_only_commands(self):
         for cmd in (T.ID_NEXT, T.ID_CLEAR, T.ID_SETTINGS, T.ID_CONSOLE):

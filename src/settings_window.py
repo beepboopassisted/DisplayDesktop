@@ -1,7 +1,7 @@
 """The Settings dialog (tray menu "Settings"): the version as a link to the GitHub page (SysLink
 control; opens in the browser), Add To Start Menu, Enable Overview Previews, Use GPU Acceleration (each
 monitor's animations on the GPU that drives it; greyed, unchecked, without any GPU), a line, Start With
-Windows, Auto-Restore Applications On Start (greyed while Start With Windows is off; its delay on a
+Windows, Auto-Restore Applications (greyed while Start With Windows is off; its delay on a
 slider under it), a line, then Show Advanced (setting ShowAdvanced, off by default), which shows or
 hides the Advanced box: Settings Folder, Encrypt Settings, Show Console, and on its row the Recovery
 button (the tray opens the Recovery dialog, restore_window.py).
@@ -50,8 +50,9 @@ ID_ENCRYPT, ID_KEY, ID_EYE, ID_REMEMBER = 115, 116, 117, 118  # Encrypt Settings
 ID_KEY_APPLY, ID_CRYPT_STATUS = 119, 120  # the key's Apply, and "Encrypted" / "Not encrypted" (right)
 ID_KEY_REVERT = 121  # the key's Revert (before Apply): back to the saved key
 SS_RIGHT = 0x2
-BOX_GAP = 32  # from the top of the Show Advanced row to the box, in layout units
-OPTIONS_GAP = 16  # from the slider to Show Advanced (a line in its middle), in layout units
+BOX_GAP = 28  # from the top of the Show Advanced row to the box, in layout units
+OPTIONS_GAP = 12  # from the slider to Show Advanced (a line in its middle), in layout units
+# (both 4 less since the 6th option row: the dialog with Advanced shown still fits a 1280x720 screen)
 # The Advanced box, in layout units: margin, folder (label, box, Default/Apply), Encrypt Settings, key,
 # Remember Key, Machine-code Scan, Show Console with Recovery, margin
 GROUP_HEIGHT = 14 + 54 + 28 + 10 + 24 + 6 + 28 + 6 + 28 + 10 + 28 + 28 + 8  # (fits a 1280x720 screen: 672-px work area)
@@ -61,10 +62,13 @@ HELP_GLYPH = "\ue9ce"  # Segoe Fluent Icons / MDL2: Unknown (a ? in a circle); "
 HELP_W = 24
 BCM_GETIDEALSIZE = 0x1601
 KEY_BTN_W = 72  # the key's Revert and Apply (narrower than 88: Remember Key shares their row)
-# Auto-Restore Applications On Start (setting AutoRestore; the last option row), under it its hint, then its time
+# Auto-Restore Applications (setting AutoRestore; the last option row), under it its hint, then its time
 # (setting SettleMs: a slider in settings.SETTLE_STEP_MS steps, "Delay" on its left) with the time on its right
 ID_AUTO_RESTORE, ID_SETTLE_HINT, ID_SETTLE, ID_SETTLE_VALUE = 125, 126, 127, 128
 ID_SETTLE_LABEL = 129  # "Delay", left of the slider
+# Restore Applications When Displays Return (setting ReturnRestore): the option row right above Auto-Restore
+# Applications; greyed like it while Start With Windows is off
+ID_RETURN_RESTORE = 136
 SETTLE_LABEL_W = 40  # the slider's label, on its left
 SETTLE_VALUE_W = 30  # a slider's time, on its right ("3.0 s" fits)
 SLIDER_GAP = 2  # between a slider and its time
@@ -86,9 +90,9 @@ IN_BOX = (ID_FOLDER_LABEL, ID_FOLDER, ID_BROWSE, ID_DEFAULT, ID_APPLY, ID_ENCRYP
           ID_KEY_REVERT, ID_KEY_APPLY, ID_REMEMBER, ID_CONSOLE, ID_RECOVERY, ID_MACHINE_CODE, ID_MACHINE_CODE_HELP)
 ES_PASSWORD, EM_SETPASSWORDCHAR, PASSWORD_CHAR = 0x0020, 0x00CC, 0x25CF  # ● like every login box
 EYE_SHOWN, EYE_HIDDEN = "", ""  # Segoe Fluent Icons / MDL2: View (eye), Hide (eye with a slash)
-OPTION_ROWS = 5  # checkboxes above the box: Add To Start Menu, Enable Overview Previews, Use GPU Acceleration,
-# then under a line Start With Windows and Auto-Restore Applications On Start (its delay's hint and slider
-# below it: SETTLE_EXTRA)
+OPTION_ROWS = 6  # checkboxes above the box: Add To Start Menu, Enable Overview Previews, Use GPU Acceleration,
+# then under a line Start With Windows, Restore Applications When Displays Return and Auto-Restore
+# Applications (the delay's hint and slider below it: SETTLE_EXTRA)
 RULE_ABOVE = 3  # the line goes above the 4th row (Start With Windows)
 ID_PREVIEWS = 124  # Enable Overview Previews (setting Previews)
 ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, EN_CHANGE = 0x0080, 0x0200, 0x0300
@@ -268,7 +272,7 @@ class SettingsWindow(G.Window):
         on (with that key, also a new key) or off and returns whether it worked; on_remember(on)
         remembers the key on this PC or forgets it and returns the resulting state; on_previews(on)
         turns window previews on or off (Enable Overview Previews); on_settle(ms) gives the manager
-        Auto-Restore Applications On Start's time (0: off). None (nothing opens) while Windows reports no display."""
+        Auto-Restore Applications's time (0: off). None (nothing opens) while Windows reports no display."""
         if cls.current is not None and cls.current.hwnd:
             G.ShowWindow(cls.current.hwnd, N.SW_SHOW)
             G.SetForegroundWindow(cls.current.hwnd)
@@ -288,7 +292,7 @@ class SettingsWindow(G.Window):
                  on_folder: Callable[[str], None] | None = None, on_encrypt=None, on_remember=None,
                  on_previews: Callable[[bool], None] | None = None, on_settle: Callable[[int], None] | None = None):
         super().__init__()
-        self._on_settle = on_settle  # Auto-Restore Applications On Start's time for the manager (0: off)
+        self._on_settle = on_settle  # Auto-Restore Applications's time for the manager (0: off)
         scr = scr or N.pick_screen(N.screens(), N.cursor_pos())
         if scr is None:
             raise OSError("no display")
@@ -314,6 +318,7 @@ class SettingsWindow(G.Window):
             ID_GPU: self._set_gpu,
             ID_PREVIEWS: self._set_previews,
             ID_AUTO_RESTORE: self._set_auto_restore,
+            ID_RETURN_RESTORE: self._set_return_restore,
             ID_ADVANCED: self._set_advanced,
             ID_ENCRYPT: self._set_encrypt,
             ID_REMEMBER: self._set_remember,
@@ -378,6 +383,7 @@ class SettingsWindow(G.Window):
                     (ID_GPU, "settings.gpu", settings.get("UseGpu") and self._has_gpu,
                      0 if self._has_gpu else WS_DISABLED),
                     (ID_STARTUP, "settings.startup", startup.is_enabled(), disabled),
+                    (ID_RETURN_RESTORE, "settings.returnRestore", settings.get("ReturnRestore"), 0),
                     (ID_AUTO_RESTORE, "settings.autoRestore", settings.get("AutoRestore"), 0)]
             # each option row (a line above Start With Windows); under them Auto-Restore Applications On
             # Start's hint and slider (the time on its right)
@@ -709,6 +715,7 @@ class SettingsWindow(G.Window):
                         (ID_GPU, settings.get("UseGpu") and self._has_gpu),
                         (ID_PREVIEWS, settings.get("Previews")),
                         (ID_AUTO_RESTORE, settings.get("AutoRestore")),
+                        (ID_RETURN_RESTORE, settings.get("ReturnRestore")),
                         (ID_MACHINE_CODE, settings.get("MachineCode"))):
             if cid in self._controls:
                 G.SendMessageW(self._controls[cid], BM_SETCHECK, 1 if on else 0, None)
@@ -729,7 +736,7 @@ class SettingsWindow(G.Window):
     # ------------------------------------------------------------ options (return the new state)
 
     def _set_startup(self, on: bool) -> bool:
-        # Auto-Restore Applications On Start follows it (greyed while off; in effect only while on)
+        # Auto-Restore Applications follows it (greyed while off; in effect only while on)
         try:
             now = startup.set_enabled(on)
         except OSError as exc:  # (the Startup folder shortcut could not be written or deleted)
@@ -786,18 +793,20 @@ class SettingsWindow(G.Window):
         return text_y
 
     def _auto_restore_usable(self) -> bool:
-        # Auto-Restore Applications On Start can be used: Start With Windows ticked (a test-mode copy, whose
+        # Auto-Restore Applications can be used: Start With Windows ticked (a test-mode copy, whose
         # Start With Windows is greyed: always; settings.auto_restore)
         box = self._controls.get(ID_STARTUP)
         return not startup.can_manage() or (bool(box) and G.SendMessageW(box, BM_GETCHECK, 0, None) == 1)
 
     def _show_auto_restore(self) -> None:
-        # Auto-Restore Applications On Start greyed while Start With Windows is off; the slider shows the stored
-        # time, greyed (with its hint, label and time) while the option is off or greyed
+        # Auto-Restore Applications and Restore Applications When Displays Return greyed while Start With
+        # Windows is off; the slider (their put-back delay) shows the stored time, greyed (with its hint,
+        # label and time) while both are off or greyed
         usable = self._auto_restore_usable()
-        if ID_AUTO_RESTORE in self._controls:
-            _EnableWindow(self._controls[ID_AUTO_RESTORE], usable)
-        self._show_sliders(usable and bool(settings.get("AutoRestore")))
+        for cid in (ID_AUTO_RESTORE, ID_RETURN_RESTORE):
+            if cid in self._controls:
+                _EnableWindow(self._controls[cid], usable)
+        self._show_sliders(usable and bool(settings.get("AutoRestore") or settings.get("ReturnRestore")))
 
     def _show_sliders(self, on: bool) -> None:
         """Each slider and its time show the stored time; greyed (with its hint and label) unless `on`."""
@@ -812,19 +821,30 @@ class SettingsWindow(G.Window):
                     _EnableWindow(self._controls[cid], on)
 
     def _set_auto_restore(self, on: bool) -> bool:
-        # Auto-Restore Applications On Start (in effect only with Start With Windows: settings.auto_restore): apps
+        # Auto-Restore Applications (in effect only with Start With Windows: settings.auto_restore): apps
         # that were open start again (DesktopManager._relaunch_apps, at DD's start; Windows' own "restart apps"
         # option follows it: startup.follow_auto_restore), and a window its app moves right after startup put it
         # back is put back again within the slider's delay (DesktopManager._resettle); off: neither
         settings.set("AutoRestore", on)
-        console.log(f"Auto-Restore Applications On Start: {'on' if on else 'off'}.")
+        console.log(f"Auto-Restore Applications: {'on' if on else 'off'}.")
         if ID_AUTO_RESTORE in self._controls:
             G.SendMessageW(self._controls[ID_AUTO_RESTORE], BM_SETCHECK, 1 if on else 0, None)
         self._auto_restore_changed()
         return on
 
+    def _set_return_restore(self, on: bool) -> bool:
+        # Restore Applications When Displays Return (in effect only with Start With Windows:
+        # settings.return_restore): the last record's displays attached again after a start without them:
+        # their apps start and their windows go back (DesktopManager.restore_on_return, through on_settle)
+        settings.set("ReturnRestore", on)
+        console.log(f"Restore Applications When Displays Return: {'on' if on else 'off'}.")
+        if ID_RETURN_RESTORE in self._controls:
+            G.SendMessageW(self._controls[ID_RETURN_RESTORE], BM_SETCHECK, 1 if on else 0, None)
+        self._auto_restore_changed()
+        return on
+
     def _auto_restore_changed(self) -> None:
-        # Start With Windows or Auto-Restore Applications On Start changed: the controls, the manager's delay and
+        # Start With Windows or Auto-Restore Applications changed: the controls, the manager's delay and
         # Windows' option follow
         self._show_auto_restore()
         if self._on_settle is not None:
@@ -833,7 +853,7 @@ class SettingsWindow(G.Window):
 
     @staticmethod
     def _follow_auto_restore() -> None:
-        # Windows' "restart apps" option follows Auto-Restore Applications On Start in effect; told when it can't
+        # Windows' "restart apps" option follows Auto-Restore Applications in effect; told when it can't
         try:
             if startup.follow_auto_restore(settings.auto_restore()):
                 console.log(f"Windows' restart apps option: {'on' if startup.restarts_apps() else 'off'}.")
@@ -852,7 +872,7 @@ class SettingsWindow(G.Window):
         self._show_auto_restore()
         if self._on_settle is not None:
             self._on_settle(settings.settle_ms())
-        console.log(f"Auto-Restore Applications On Start delay: {ms / 1000:.1f} s.")
+        console.log(f"Auto-Restore Applications delay: {ms / 1000:.1f} s.")
 
     def check_for_updates(self, fetch=None, can_update=None):
         """Check For Updates: the dialog that asks GitHub for the latest release (its module and the

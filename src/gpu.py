@@ -127,9 +127,19 @@ def _optional(dll, name: str, restype, *argtypes):
 
 
 _CreateDXGIFactory1 = _optional("dxgi.dll", "CreateDXGIFactory1", c_long, POINTER(GUID), POINTER(c_void_p))
-_KMTEnumAdapters2 = _optional(N.gdi32, "D3DKMTEnumAdapters2", c_long, POINTER(_KMT_ENUMADAPTERS2))
-_KMTQueryAdapterInfo = _optional(N.gdi32, "D3DKMTQueryAdapterInfo", c_long, POINTER(_KMT_QUERYADAPTERINFO))
-_KMTCloseAdapter = _optional(N.gdi32, "D3DKMTCloseAdapter", c_long, POINTER(_KMT_CLOSEADAPTER))
+# The kernel's adapter calls, declared on first use (_kmt): finding gdi32's D3DKMT exports loads crypt32.dll
+# (Windows 11 build 26300), which nothing else at start needs
+_kmt_api: tuple | None = None
+
+
+def _kmt() -> tuple:
+    # (EnumAdapters2, QueryAdapterInfo, CloseAdapter), each None if missing; looked up once
+    global _kmt_api
+    if _kmt_api is None:
+        _kmt_api = (_optional(N.gdi32, "D3DKMTEnumAdapters2", c_long, POINTER(_KMT_ENUMADAPTERS2)),
+                    _optional(N.gdi32, "D3DKMTQueryAdapterInfo", c_long, POINTER(_KMT_QUERYADAPTERINFO)),
+                    _optional(N.gdi32, "D3DKMTCloseAdapter", c_long, POINTER(_KMT_CLOSEADAPTER)))
+    return _kmt_api
 
 
 # name: as Windows names it (the adapter's description); key: stable across restarts:
@@ -139,6 +149,7 @@ Adapter = namedtuple("Adapter", "name key luid")
 
 def _kernel_types() -> dict[int, int] | None:
     """LUID -> kernel adapter type flags (None if the kernel can't be asked)."""
+    _KMTEnumAdapters2, _KMTQueryAdapterInfo, _KMTCloseAdapter = _kmt()
     if not (_KMTEnumAdapters2 and _KMTQueryAdapterInfo and _KMTCloseAdapter):
         return None
     e = _KMT_ENUMADAPTERS2()

@@ -90,9 +90,20 @@ class _CLOSEADAPTER(Structure):
 
 
 _CreateDCW = N._f(N.gdi32, "CreateDCW", N.H, c_wchar_p, c_wchar_p, c_wchar_p, ctypes.c_void_p)
-_OpenAdapter = N._f(N.gdi32, "D3DKMTOpenAdapterFromHdc", c_long, ctypes.POINTER(_OPENADAPTERFROMHDC))
-_WaitVBlank = N._f(N.gdi32, "D3DKMTWaitForVerticalBlankEvent", c_long, ctypes.POINTER(_WAITFORVBLANK))
-_CloseAdapter = N._f(N.gdi32, "D3DKMTCloseAdapter", c_long, ctypes.POINTER(_CLOSEADAPTER))
+# The vblank calls, declared on first use (the frame pacer's thread, _kmt): finding gdi32's D3DKMT exports
+# loads crypt32.dll (Windows 11 build 26300), which nothing else at start needs. One tuple assignment:
+# two pacers declaring them at once both get working ones
+_kmt_api: tuple | None = None
+
+
+def _kmt() -> tuple:
+    # (OpenAdapterFromHdc, WaitForVerticalBlankEvent, CloseAdapter)
+    global _kmt_api
+    if _kmt_api is None:
+        _kmt_api = (N._f(N.gdi32, "D3DKMTOpenAdapterFromHdc", c_long, ctypes.POINTER(_OPENADAPTERFROMHDC)),
+                    N._f(N.gdi32, "D3DKMTWaitForVerticalBlankEvent", c_long, ctypes.POINTER(_WAITFORVBLANK)),
+                    N._f(N.gdi32, "D3DKMTCloseAdapter", c_long, ctypes.POINTER(_CLOSEADAPTER)))
+    return _kmt_api
 _DwmFlush = N._f(N.dwmapi, "DwmFlush", c_long)
 _SetWindowDisplayAffinity = N._f(N.user32, "SetWindowDisplayAffinity", N.BOOL, N.H, N.DWORD)
 WDA_EXCLUDEFROMCAPTURE = 0x11
@@ -160,7 +171,7 @@ class _FramePacer:
                 return None
             try:
                 o = _OPENADAPTERFROMHDC(hDc=hdc)
-                if _OpenAdapter(byref(o)) != 0:
+                if _kmt()[0](byref(o)) != 0:
                     return None
                 return o
             finally:
@@ -172,13 +183,14 @@ class _FramePacer:
         adapter = None
         try:
             adapter = self._open()
+            wait_vblank = _kmt()[1] if adapter is not None else None
             wait = (_WAITFORVBLANK(hAdapter=adapter.hAdapter, VidPnSourceId=adapter.VidPnSourceId)
                     if adapter is not None else None)
             last = last_signal = time.perf_counter()
             while not self._stop.is_set():
                 source = ""
                 try:
-                    if wait is not None and _WaitVBlank(byref(wait)) == 0:
+                    if wait is not None and wait_vblank(byref(wait)) == 0:
                         source = "vblank"
                     elif _DwmFlush() == 0:
                         source = "dwm"
@@ -206,7 +218,7 @@ class _FramePacer:
         finally:
             if adapter is not None:
                 try:
-                    _CloseAdapter(byref(_CLOSEADAPTER(adapter.hAdapter)))
+                    _kmt()[2](byref(_CLOSEADAPTER(adapter.hAdapter)))
                 except Exception:  # noqa: BLE001
                     pass
 

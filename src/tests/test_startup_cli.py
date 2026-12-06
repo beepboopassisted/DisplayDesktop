@@ -1149,7 +1149,7 @@ class StartupShortcut(unittest.TestCase):
             changed = []
             dlg = SimpleNamespace(_controls={}, _auto_restore_changed=lambda: changed.append(1))
             self.assertFalse(SW.SettingsWindow._set_startup(dlg, True))
-        self.assertEqual(changed, [1], "Auto-Restore Applications On Start follows it")
+        self.assertEqual(changed, [1], "Auto-Restore Applications follows it")
         box.assert_called_once()
         self.assertEqual(box.call_args[0][0], SW.L.t("msg.startupFail"))
 

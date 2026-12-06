@@ -76,6 +76,11 @@ class WindowPlaces(WindowLayout):
         # shutdown or a sign-out too: another sign-in)
         self.last_boot = False
         self._last_setup: tuple = ()  # the displays attached when the file was written ("Displays")
+        # the last record's places (last boot, its setup), while that setup is not attached: once it is
+        # again, they take windows and their apps start (resume_last_setup; held here: ids stay theirs)
+        self._last_entries: list[Entry] = []
+        self.was_quit = False  # the file says DisplayDesktop was quit before Windows ended that session
+        self.quit = False  # this run is being quit by the user: the last record says so ("Quit")
         # setup -> display name -> number of desktops (empty ones count too)
         self._counts: dict[tuple, dict[str, int]] = {}
         self._whole_setup = False  # assign_setup: every open place of the setup is a candidate
@@ -103,6 +108,7 @@ class WindowPlaces(WindowLayout):
         self.last_boot = not this_boot and bool(pairs)
         shown = data.get("Displays")
         self._last_setup = setup_key(n for n in shown if isinstance(n, str)) if isinstance(shown, list) else ()
+        self.was_quit = data.get("Quit") is True
         for e, raw in pairs:
             closed = raw.get("Closed") or 0
             if isinstance(closed, (int, float)) and closed and updated - closed > CLOSED_KEEP_S:
@@ -118,6 +124,31 @@ class WindowPlaces(WindowLayout):
                 self._cmds[id(e)] = (cmd, pid if is_int(pid) else 0, app)
         self._entries = keep
         self._pending = {id(e) for e in keep}
+        last = self._last_setup
+        self._last_entries = [e for e in keep if e.Setup == last] if self.last_boot and last else []
+
+    def use_setup(self, setup: tuple, names: dict[str, str]) -> None:
+        if not self._setup and setup == self._last_setup:
+            self._last_entries = []  # (started with the last record's displays: a normal start)
+        super().use_setup(setup, names)
+
+    @property
+    def last_setup(self) -> tuple:
+        # the displays attached when the file was written ("Displays"; () if it has none)
+        return self._last_setup
+
+    def resume_last_setup(self) -> set[int]:
+        # The last record's displays are attached again (the same ones, by name), after a start without
+        # them: its places not taken by now are the last session's again (a window opening takes one, as
+        # at a start); returns their ids (their apps start: DesktopManager). Once.
+        if not self._last_entries or self._setup != self._last_setup:
+            return set()
+        have = {id(e) for e in self._entries}
+        taken = {id(e) for e in self._bound.values()}
+        ids = {id(e) for e in self._last_entries if id(e) in have and id(e) not in taken}
+        self._last_entries = []
+        self._pending |= ids
+        return ids
 
     def _candidates(self) -> list[Entry]:
         # Only places from the last session: a window closed and reopened now is never put back.
@@ -159,7 +190,7 @@ class WindowPlaces(WindowLayout):
         return result
 
     def _command_of(self, pid: int) -> str:
-        """The command line that started the process (Auto-Restore Applications On Start), read once per process."""
+        """The command line that started the process (Auto-Restore Applications), read once per process."""
         if not pid:
             return ""
         key = (pid, self._win.process_started(pid))  # (a pid can be used again; with its start time, never)
@@ -182,15 +213,18 @@ class WindowPlaces(WindowLayout):
                 self._app_cache[h] = app  # (a Store app's frame without its app inside yet: asked again)
         return app
 
-    def apps_to_restart(self) -> list[tuple[str, str, str]]:
+    def apps_to_restart(self, only=None) -> list[tuple[str, str, str]]:
         """After a Windows restart: (program, command line, packaged app id) of each app that had
         windows when it was last recorded, once per process (a packaged app: once per app; waiting_for says how many windows). The
         apps of the displays attached then ("Displays"), whatever is attached now (a monitor still
-        waking up, other Remote Desktop displays); a file without it: the setup in use."""
-        if not self.last_boot:
-            return []
+        waking up, other Remote Desktop displays); a file without it: the setup in use. `only`: ids of
+        the places to look at (resume_last_setup's: the apps of the displays back)."""
+        if not self.last_boot or self.was_quit:
+            return []  # (quit before Windows ended the session: the apps closed after it stay closed)
         out, seen = [], set()
         for e in self._waiting():
+            if only is not None and id(e) not in only:
+                continue
             cmd, pid, app = self._cmds.get(id(e), ("", 0, ""))
             key = ("app", app) if app else pid or cmd
             if (app or (cmd and e.Exe)) and key not in seen:
@@ -206,7 +240,7 @@ class WindowPlaces(WindowLayout):
     def waiting_for(self, app: str) -> int:
         # how many windows of packaged app `app` have a place waiting for them (each window of it that
         # opens takes one; 0 once the startup grace is over): DesktopManager starts the app again until 0
-        if not self.last_boot:
+        if not self.last_boot or self.was_quit:
             return 0
         cmds = self._cmds
         return sum(1 for e in self._waiting() if cmds.get(id(e), ("", 0, ""))[2] == app)
@@ -322,7 +356,8 @@ class WindowPlaces(WindowLayout):
         payload = (tuple((e.Setup, e.Exe, e.Class, e.TitleHash, e.Display, e.Desktop, e.WorkLeft, e.WorkTop,
                           e.ShowCmd, e.Left, e.Top, e.Right, e.Bottom, e.Order, c, h, p, cmd, app)
                          for e, c, h, p, cmd, app in rows),
-                   tuple(sorted((k, tuple(sorted(v.items()))) for k, v in self._counts.items())), self._setup)
+                   tuple(sorted((k, tuple(sorted(v.items()))) for k, v in self._counts.items())), self._setup,
+                   self.quit)
         if not force and payload == self._last_payload and now - self._last_write < HEARTBEAT_S:
             return  # nothing changed: no disk write
         if self._last_payload is not None and not paths.write_due(self._file):
@@ -335,9 +370,11 @@ class WindowPlaces(WindowLayout):
                 dict(e.to_json(), Closed=c, Handle=h, Pid=p, Command=cmd, App=app))
         for key, counts in self._counts.items():
             setups.setdefault(key, {"Displays": list(key), "Windows": []})["Desktops"] = counts
-        if write_json(self._file, {"Updated": now, "UptimeMs": self._win.tick_count64(),
-                                   "Logon": self._win.session_logon_time(), "Displays": list(self._setup),
-                                   "Setups": list(setups.values())}):
+        data = {"Updated": now, "UptimeMs": self._win.tick_count64(), "Logon": self._win.session_logon_time(),
+                "Displays": list(self._setup), "Setups": list(setups.values())}
+        if self.quit:
+            data["Quit"] = True  # (the user quit DisplayDesktop: its apps aren't started at the next start)
+        if write_json(self._file, data):
             self._last_payload = payload  # (only once written: a failed write is tried again)
 
     def relocate(self, directory: str) -> None:

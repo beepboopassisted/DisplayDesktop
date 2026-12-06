@@ -793,7 +793,7 @@ def process_started(pid: int) -> int:
         CloseHandle(p)
 
 
-_cmdline_api: list = []  # NtQueryInformationProcess, declared on first use (Auto-Restore Applications On Start)
+_cmdline_api: list = []  # NtQueryInformationProcess, declared on first use (Auto-Restore Applications)
 
 
 def process_command_line(pid: int) -> str:

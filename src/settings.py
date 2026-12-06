@@ -22,7 +22,8 @@ DEFAULTS: dict[str, bool | int | str] = {
     "Previews": True,       # Enable Overview Previews (off: no window captures; hidden windows show as icons)
     "ShowAdvanced": False,  # Settings shows its Advanced options
     "MachineCode": False,   # Machine-code Scan (Settings > Advanced): native.set_machine_code
-    "AutoRestore": True,    # Auto-Restore Applications On Start (with Start With Windows: auto_restore)
+    "AutoRestore": True,    # Auto-Restore Applications (with Start With Windows: auto_restore)
+    "ReturnRestore": False,  # Restore Applications When Displays Return (off by default; with Start With Windows: return_restore)
     "SettleMs": 1000,       # ... for this long after (ms; RANGES)
 }
 SETTLE_MIN_MS, SETTLE_MAX_MS, SETTLE_STEP_MS = 500, 3000, 500
@@ -38,19 +39,26 @@ def stepped(key: str) -> int:
 
 
 def auto_restore() -> bool:
-    # Auto-Restore Applications On Start in effect: its setting, while DisplayDesktop starts with Windows (a
+    # Auto-Restore Applications in effect: its setting, while DisplayDesktop starts with Windows (a
     # test-mode copy, which never touches the Startup folder: the setting alone)
     from . import startup
     return bool(get("AutoRestore")) and (not startup.can_manage() or startup.is_enabled())
 
 
+def return_restore() -> bool:
+    # Restore Applications When Displays Return in effect: its setting, while DisplayDesktop starts with
+    # Windows (test mode: the setting alone), as auto_restore
+    from . import startup
+    return bool(get("ReturnRestore")) and (not startup.can_manage() or startup.is_enabled())
+
+
 def settle_ms() -> int:
-    """Auto-Restore Applications On Start's put-back time in ms (0: off)."""
-    return settle_ms_stored() if auto_restore() else 0
+    """The put-back time in ms of windows placed at startup or when displays return (0: both options off)."""
+    return settle_ms_stored() if auto_restore() or return_restore() else 0
 
 
 def settle_ms_stored() -> int:
-    """Auto-Restore Applications On Start's slider time in ms, on or off."""
+    """Auto-Restore Applications's slider time in ms, on or off."""
     return stepped("SettleMs")
 _known: dict[str, bool | int | str] | None = None  # the stored values last read or written (None: not yet)
 _dirty = False  # _known has a change not written yet

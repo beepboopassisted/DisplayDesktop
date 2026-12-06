@@ -199,6 +199,48 @@ class Model(Base):
         self.assertEqual(self.saved(), before)
         self.assertEqual([[len(d.windows) for d in m.desktops] for m in md.get_layout()], [[2], [1]])
 
+    def test_a_deleted_window_leaves_the_save_and_load_no_longer_places_it(self):
+        md = self.model()
+        md.delete_window(self.key(md, "alpha.exe", 0))
+        self.assertEqual(sorted(w["Exe"].lower().rsplit("\\", 1)[1] for w in self.saved()["Windows"]),
+                         ["alpha.exe", "beta.exe"], "one alpha left")
+        self.assertEqual([[len(d.windows) for d in m.desktops] for m in md.get_layout()], [[1], [1]])
+        self.assertEqual(self.model().count(), 2, "read again: still gone")
+        self.assertEqual(len(self.m._layout.saved()[0]), 2, "the manager's save too")
+        self.win.windows[self.a1].rect = (400, 400, 800, 800)
+        self.win.windows[self.a2].rect = (500, 500, 900, 900)
+        self.m.load_desktops()
+        self.m.sync()
+        # (by count: the place left goes to the app's first window, the second has none)
+        self.assertEqual(self.win.windows[self.a1].rect, (300, 200, 1100, 800), "the place left")
+        self.assertEqual(self.win.windows[self.a2].rect, (500, 500, 900, 900), "no place left for the other")
+
+    def test_a_delete_that_cant_be_written_keeps_the_window(self):
+        md = self.model()
+        with mock.patch.object(LY, "write_json", return_value=False),                 mock.patch.object(ED.G, "message_box") as box:
+            md.delete_window(self.key(md, "beta.exe"))
+        box.assert_called_once()
+        self.assertEqual(len(self.saved()["Windows"]), 3)
+        self.assertEqual([[len(d.windows) for d in m.desktops] for m in md.get_layout()], [[2], [1]])
+        self.assertEqual(md.removed, [])
+
+    def test_the_window_menu_deletes_in_the_editor_only(self):
+        from src import overview as OV
+        self.assertTrue(ED.LayoutEditor.CAN_DELETE)
+        self.assertFalse(OV.Overview.CAN_DELETE, "the Overview's windows are live: no delete")
+        for cls, want in ((ED.LayoutEditor, True), (OV.Overview, False)):
+            ov = cls.__new__(cls)
+            ov._mgr = mock.Mock()
+            ov._mgr.get_layout.return_value = []
+            ov.hwnd, ov._scroll = 0, 0
+            ov.act = lambda change: change()
+            tile = SimpleNamespace(rect=(0, 0, 10, 10), win=SimpleNamespace(handle=7))
+            items = []
+            with mock.patch.object(OV.G, "AppendMenuW", side_effect=lambda m, f, i, t: items.append((i, t))),                     mock.patch.object(OV.G, "TrackPopupMenu", return_value=1001),                     mock.patch.object(OV.G, "client_to_screen", return_value=(0, 0)),                     mock.patch.object(OV.G, "CreatePopupMenu", return_value=1),                     mock.patch.object(OV.G, "DestroyMenu"), mock.patch.object(cls, "close"):
+                cls._show_window_menu(ov, tile)
+            self.assertEqual((1001, "Delete from the saved layout") in items, want)
+            self.assertEqual(ov._mgr.delete_window.call_args_list, [mock.call(7)] if want else [])
+
     def test_nothing_saved_says_so(self):
         os.remove(os.path.join(self.dir, LAYOUT_FILE))
         m = DesktopManager(win=self.win, snapshots=FakeSnapshots(), directory=self.dir)
@@ -220,6 +262,20 @@ class WriteEdit(Base):
     def test_entries_of_a_save_read_again_meanwhile_are_refused(self):
         stale = LY.Entry(Exe="x.exe")
         self.assertEqual(self.m.write_saved({stale: {"Desktop": 1}}, {}), LY.CHANGED)
+        self.assertEqual(self.m.write_saved({}, {}, [stale]), LY.CHANGED)
+
+    def test_a_removed_entry_goes_only_once_written_and_its_window_is_unbound(self):
+        self.m.load_desktops()
+        entries, showing = self.m._layout.saved()
+        e = entries[0]
+        bound = [h for h, x in self.m._layout._bound.items() if x is e]
+        self.assertEqual(len(bound), 1)
+        with mock.patch.object(LY, "write_json", return_value=False):
+            self.assertEqual(self.m.write_saved({}, showing, [e]), -1)
+        self.assertIn(e, self.m._layout.saved()[0])
+        self.assertEqual(self.m.write_saved({}, showing, [e]), 0)
+        self.assertNotIn(e, self.m._layout.saved()[0])
+        self.assertFalse(self.m._layout.is_bound(bound[0]))
 
 
 class Window(Base):
@@ -236,9 +292,92 @@ class Window(Base):
             self.assertEqual(ed.live_thumb_count(), 0, "saved places, no live previews")
             self.assertEqual(sum(len(c.tiles) for c in ed.cards), 3)
             self.assertIsNone(T._loaded("Overview").current(), "not the Overview")
+            monitors = [lb.text for lb in ed.labels if lb.text.startswith("\U0001F5A5")]
+            self.assertEqual(monitors, ["\U0001F5A5  Monitor 1  —  MON-A", "\U0001F5A5  Monitor 2  —  MON-B"],
+                             "each display's number and name")
         finally:
             ED.LayoutEditor.close_open()
         self.assertIsNone(ED.LayoutEditor.current())
+
+
+class Layouts(Base):
+    # Edit's Layout picker: every saved display layout, the one attached now first; a layout whose
+    # displays aren't attached is drawn where they were when saved, and its edits go to its own save
+    def setUp(self):
+        super().setUp()  # (A + B saved: alpha twice on A, beta on B)
+        self.b_screen = self.win.screen_list.pop(1)
+        self.m.sync()
+        self.win.advance(3000)
+        self.m.sync()
+        self.assertEqual(self.m.save_desktops(), 3)  # (A alone: every window on it)
+        self.both, self.one = ("MON-A", "MON-B"), ("MON-A",)
+
+    def setups(self) -> dict:
+        with open(os.path.join(self.dir, LAYOUT_FILE), encoding="utf-8") as fh:
+            return {tuple(s["Displays"]): s for s in json.load(fh)["Setups"]}
+
+    def test_every_saved_layout_is_listed_the_attached_one_first(self):
+        self.assertEqual(self.m.saved_setups(), [self.one, self.both])
+        self.assertEqual(ED.LayoutEditor.layout_name(self.one, True), "MON-A  (attached now)")
+        self.assertEqual(ED.LayoutEditor.layout_name(self.both, False), "MON-A + MON-B")
+
+    def test_a_layout_not_attached_is_drawn_where_its_displays_were_and_edited_in_its_own_save(self):
+        saved = self.m.saved_layout(self.both)
+        self.assertFalse(saved.attached)
+        self.assertEqual([(m.device, m.ordinal, m.name, m.work) for m in saved.monitors],
+                         [("saved:MON-A", 1, "MON-A", (0, 0, 1920, 1040)),
+                          ("saved:MON-B", 2, "MON-B", (1920, 0, 3840, 1040))])
+        md = ED.SavedDesktops(self.m, saved)
+        self.assertEqual([m.name for m in md.get_layout()], ["MON-A", "MON-B"])
+        md.move_window_to_desktop(self.key(md, "beta.exe"), "saved:MON-A", 0)
+        both = self.setups()[self.both]
+        beta = next(w for w in both["Windows"] if w["Exe"].lower().endswith("beta.exe"))
+        self.assertEqual((beta["Display"], beta["WorkLeft"]), ("MON-A", 0), "moved in the A + B save")
+        self.assertEqual(len(self.setups()[self.one]["Windows"]), 3, "the attached layout's save untouched")
+        md.delete_window(self.key(md, "alpha.exe"))
+        self.assertEqual(len(self.setups()[self.both]["Windows"]), 2)
+        self.assertEqual(len(self.setups()[self.one]["Windows"]), 3)
+
+    def test_a_save_without_work_areas_gets_them_guessed(self):
+        path = os.path.join(self.dir, LAYOUT_FILE)
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        for s in data["Setups"]:
+            s.pop("Work", None)
+            s.pop("Shift", None)
+        data["Format"] = 8  # (saved by 1.2.0)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        self.m._layout._load_file()
+        saved = self.m.saved_layout(self.both)
+        self.assertEqual([m.work for m in saved.monitors], [(0, 0, 1920, 1040), (1920, 0, 3840, 1040)],
+                         "where its windows say; the size of the attached display of that name, else 1920 x 1040")
+
+    def test_the_picker_switches_the_editor_to_another_layout(self):
+        with mock.patch.object(ED.G, "SetForegroundWindow"):
+            self.assertEqual(ED.LayoutEditor.open(self.m), 0)
+        ed = ED.LayoutEditor.current()
+        try:
+            self.assertEqual(ed._mgr.setup, self.one)
+            px, py, pw, ph = ed._picker
+            self.assertEqual(ed.hit(px + 2, py + 2), ("picker", ed))
+            items = []
+            with mock.patch.object(ED.G, "AppendMenuW", side_effect=lambda m, f, i, t: items.append((f, i, t))), \
+                    mock.patch.object(ED.G, "TrackPopupMenu", return_value=2), \
+                    mock.patch.object(ED.G, "CreatePopupMenu", return_value=1), \
+                    mock.patch.object(ED.G, "DestroyMenu"):
+                ed._clicked("picker", ed)
+            self.assertEqual([t for _, _, t in items], ["MON-A  (attached now)", "MON-A + MON-B"])
+            self.assertEqual(items[0][0] & ED.MF_CHECKED, ED.MF_CHECKED, "the one shown is ticked")
+            self.assertEqual(ed._mgr.setup, self.both)
+            self.assertIn("Layout:  MON-A + MON-B", ed._picker_text())
+            with mock.patch.object(ed._mgr, "monitors", list(reversed(ed._mgr.monitors))):
+                self.assertIn("Layout:  MON-B + MON-A", ed._picker_text(), "in screen order")
+            self.assertEqual(sum(len(c.tiles) for c in ed.cards), 3)
+            self.assertIn("Monitor 2  —  MON-B", [lb.text.split("  ", 1)[1] for lb in ed.labels
+                                                  if lb.text.startswith("\U0001F5A5")])
+        finally:
+            ED.LayoutEditor.close_open()
 
 
 class Tray(unittest.TestCase):

@@ -190,7 +190,7 @@ class Preload(unittest.TestCase):
 
 class StoreAppId(unittest.TestCase):
     # a Store app's frame says its app by the app window inside; minimized that one is gone (checked with a
-    # real calculator), so the frame's own property store says it (Auto-Restore Applications On Start)
+    # real calculator), so the frame's own property store says it (Auto-Restore Applications)
     def test_a_frame_without_its_app_window_asks_its_property_store(self):
         from src import shortcut
         with mock.patch.object(N, "get_class", return_value=N.FRAME_CLASS), \

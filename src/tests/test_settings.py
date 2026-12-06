@@ -36,7 +36,7 @@ class Settings(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        from src import startup  # (Auto-Restore Applications On Start is in effect only with Start With Windows)
+        from src import startup  # (Auto-Restore Applications is in effect only with Start With Windows)
         p = mock.patch.object(startup, "is_enabled", return_value=True)
         p.start()
         self.addCleanup(p.stop)
@@ -135,7 +135,7 @@ class Settings(unittest.TestCase):
         self.assertTrue(settings.get("Previews"))
         self.assertEqual(DM.PREVIEW_FRESH_S, 5.0, "fixed: hidden windows can't be captured, a slider can't make them move")
         self.assertNotIn("PreviewMs", settings.DEFAULTS)
-        self.assertEqual(list(SW.SLIDERS), [SW.ID_SETTLE], "Auto-Restore Applications On Start's slider only")
+        self.assertEqual(list(SW.SLIDERS), [SW.ID_SETTLE], "Auto-Restore Applications's slider only")
         with open(self.file, "w", encoding="utf-8") as fh:
             fh.write('{"PreviewMs":500,"UseGpu":false}')
         settings.set("StartMenu", True)
@@ -144,14 +144,15 @@ class Settings(unittest.TestCase):
 
     def test_the_option_rows_order(self):
         from src import settings_window as SW
-        self.assertEqual(SW.OPTION_ROWS, 5)
+        self.assertEqual(SW.OPTION_ROWS, 6)
         import inspect
         src = inspect.getsource(SW.SettingsWindow.__init__)
         keys = ["settings.startMenu", "settings.previews", "settings.gpu", "settings.startup",
-                "settings.autoRestore", "settings.advanced"]
+                "settings.returnRestore", "settings.autoRestore", "settings.advanced"]
         at = [src.index(f'"{k}"') for k in keys]
         self.assertEqual(at, sorted(at), "Add To Start Menu, Enable Overview Previews, Use GPU Acceleration, "
-                                         "Start With Windows, Auto-Restore Applications On Start, then Show Advanced")
+                                         "Start With Windows, Restore Applications When Displays Return, "
+                                         "Auto-Restore Applications, then Show Advanced")
 
     def test_the_tray_applies_it_at_start_and_after_a_folder_move(self):
         from src import tray as T
@@ -175,9 +176,13 @@ class Settings(unittest.TestCase):
         self.assertEqual(self.read(), '{"SettleMs":2500,"Format":%d}' % paths.FORMAT)
         self.assertEqual(settings.settle_ms(), 2500)
         settings.set("AutoRestore", False)
-        self.assertEqual(settings.settle_ms(), 0, "off: none")
+        self.assertEqual(settings.settle_ms(), 0, "both off (Restore Applications When Displays Return by default): none")
         self.assertEqual(settings.settle_ms_stored(), 2500, "the slider keeps its time")
+        settings.set("ReturnRestore", True)
+        self.assertEqual(settings.settle_ms(), 2500, "the other option (displays return) uses the slider too")
+        settings.set("ReturnRestore", False)
         settings.set("AutoRestore", True)
+        self.assertEqual(settings.settle_ms(), 2500)
         settings.set("SettleMs", 1000)
         self.assertIsNone(self.read())
 
@@ -195,6 +200,7 @@ class Settings(unittest.TestCase):
                               _follow_auto_restore=lambda: None)
         dlg._auto_restore_changed = lambda: SW.SettingsWindow._auto_restore_changed(dlg)
         with mock.patch.object(SW.console, "log"):
+            settings.set("ReturnRestore", False)  # (the slider serves both options: one off here)
             self.assertIs(SW.SettingsWindow._set_auto_restore(dlg, False), False)
             self.assertIs(SW.SettingsWindow._set_auto_restore(dlg, True), True)
             dlg._controls[SW.ID_SETTLE] = 1
@@ -212,7 +218,7 @@ class Settings(unittest.TestCase):
         at = [src.index(k) for k in ('"settings.previews"', '"settings.autoRestore"', '"settings.settleHint"',
                                      '"SettleMs"', '"settings.settleLabel"', '"settings.advanced"')]
         self.assertEqual(at, sorted(at))
-        self.assertEqual(L.t("settings.autoRestore"), "Auto-Restore Applications On Start")
+        self.assertEqual(L.t("settings.autoRestore"), "Auto-Restore Applications")
         self.assertEqual(L.t("settings.settleHint"), "(Increase Delay For Slower Computers/Applications)")
         self.assertEqual(L.t("settings.settleLabel"), "Delay")
         self.assertIn("ID_SETTLE_LABEL", inspect.getsource(SW.SettingsWindow._show_sliders),
@@ -239,16 +245,18 @@ class Settings(unittest.TestCase):
             code("self.mgr.app_settle_ms = settings.settle_ms_stored()")})
 
     def test_the_wait_between_a_store_app_s_starts_is_the_slider_s_time_on_or_off(self):
-        # (Auto-Restore Applications On Start: DesktopManager.app_settle_ms)
+        # (Auto-Restore Applications: DesktopManager.app_settle_ms)
         from src import tray as T
         for on in (True, False):
             for ms in range(settings.SETTLE_MIN_MS, settings.SETTLE_MAX_MS + 1, settings.SETTLE_STEP_MS):
                 settings.set("AutoRestore", on)
+                settings.set("ReturnRestore", on)
                 settings.set("SettleMs", ms)
                 app = SimpleNamespace(mgr=SimpleNamespace(settle_ms=-1, app_settle_ms=-1))
                 T.TrayApp._settle_times(app)
                 self.assertEqual(app.mgr.app_settle_ms, ms, (on, ms))
                 self.assertEqual(app.mgr.settle_ms, ms if on else 0, (on, ms))
+                self.assertIs(app.mgr.restore_on_return, on, (on, ms))
 
     def test_without_start_with_windows_no_put_back(self):
         from src import startup

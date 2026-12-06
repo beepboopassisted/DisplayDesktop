@@ -258,7 +258,7 @@ def is_enabled() -> bool:
 
 
 # Windows' own option (Settings > Accounts > Sign-in options: "Automatically save my restartable apps and restart
-# them when I sign back in"): DWORD 1 on, 0 or no value off; it follows Auto-Restore Applications On Start in effect
+# them when I sign back in"): DWORD 1 on, 0 or no value off; it follows Auto-Restore Applications in effect
 # (settings.auto_restore). Test mode: never read nor written (off).
 WINLOGON = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon"
 RESTART_APPS = "RestartApps"

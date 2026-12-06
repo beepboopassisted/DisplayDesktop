@@ -1,4 +1,4 @@
-# DisplayDesktop 1.2.0
+# DisplayDesktop 1.2.1
 
 **Give every screen its own desktops.** Per-monitor virtual desktops for Windows: flip through virtual desktops on the monitor you're working on while your other screens keep showing exactly what they were. Made for multi-monitor setups.
 
@@ -8,7 +8,7 @@
 
 ## Features
 
-**No installer, just [download](../../releases/download/1.2.0/DisplayDesktop-1.2.0.zip) and `run`. No dependencies except Python.**
+**No installer, just [download](../../releases/download/1.2.1/DisplayDesktop-1.2.1.zip) and `run`. No dependencies except Python.**
 
 - **Per-Screen Desktops** - Each monitor has its own desktops. Switching changes only the screen under your mouse.
 - **Desktops On Demand** - The Overview shows every desktop on every monitor, with previews. Add and delete desktops in the Overview. Drag windows or desktops to rearrange them.
@@ -30,7 +30,7 @@ Open the DisplayDesktop folder and run:
 run
 ```
 
-DisplayDesktop starts in the system tray (two blue screens icon). You can also double-click `DisplayDesktop.pyw`.
+DisplayDesktop starts in the system tray (two blue screens icon): click it for the menu. You can also double-click `DisplayDesktop.pyw`.
 
 | Command | |
 |---|---|
@@ -51,14 +51,15 @@ DisplayDesktop starts in the system tray (two blue screens icon). You can also d
 - **Overview** - All desktops on all monitors (`Ctrl+Alt+↑`).
 - **Left** / **Right** - Previous / next desktop under the mouse (`Ctrl+Alt+←/→`).
 - **Load** - Puts windows back where they were saved with the displays attached now.
-- **Edit** - Edit Saved Layout: move saved windows to other desktops and monitors, like in the Overview.
+- **Edit** - Edit Saved Layout: move saved windows to other desktops and monitors, like in the Overview. Right-click a window to delete it. **Layout** picks which set of displays' save to edit.
 - **Save** - Saves desktops and window positions for the displays attached now.
 - **Settings**
     - **Add To Start Menu** - Adds DisplayDesktop to the Start menu.
     - **Enable Overview Previews** - The Overview shows pictures of windows on other desktops (off: app icons).
     - **Use GPU Acceleration** - Runs the desktop slide on the graphics card each monitor is connected to.
-    - **Start With Windows** - Starts at sign-in.
-    - **Auto-Restore Applications On Start** - Needs Start With Windows. Turns on Windows' own "restart apps when I sign back in"; the other apps that were open start too, one Store app window per Delay. Windows an app moves right after opening go back to their place. The Delay slider sets how long to watch: increase it for slower computers or applications.
+    - **Start With Windows** - Starts at sign-in (the two options below need it).
+    - **Restore Applications When Displays Return** - Displays from the last shutdown attached again: their apps reopen in place.
+    - **Auto-Restore Applications** - Reopens apps in place at startup. Unknown displays: main display, desktop 1. Slower PCs: raise Delay.
     - **Show Advanced** - Shows these options:
         - **Settings Folder** - Where settings are saved. **Apply** moves them there; **Default** moves them back. If both folders have settings, you pick which to keep.
         - **Encrypt Settings** - Type a key and **Apply** to encrypt every settings file. Unchecking decrypts them.

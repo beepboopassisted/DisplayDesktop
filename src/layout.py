@@ -177,6 +177,9 @@ class WindowLayout:
         self._exe_cache: dict[tuple[int, int], str] = {}  # (window, pid) -> program path
         self._entries: list[Entry] = []  # every setup's (Entry.Setup)
         self._showing: dict[tuple, dict[str, int]] = {}  # setup -> display name -> desktop shown
+        # setup -> ({display name: its work area (l, t, r, b) when saved}, the main display's work-area
+        # top-left then): Edit draws a saved layout whose displays aren't attached ("Work", "Shift")
+        self._works: dict[tuple, tuple[dict[str, tuple], tuple[int, int]]] = {}
         self._setup: tuple = ()  # the display setup attached now (use_setup)
         self._names: dict[str, str] = {}  # device -> display name, in that setup
         self._bound: dict[int, Entry] = {}  # live window -> its entry (of the setup in use)
@@ -203,7 +206,7 @@ class WindowLayout:
         if not os.path.exists(self._file):
             if theirs_chosen:
                 # that folder's data has no saved desktops: none (the old save is not carried over)
-                self._entries, self._showing = [], {}
+                self._entries, self._showing, self._works = [], {}, {}
                 self._bound.clear()
                 self._loaded({}, [])
             elif self._entries or self._showing:
@@ -219,7 +222,7 @@ class WindowLayout:
             self._load_file()
             if self._unread and theirs_chosen:
                 # its own save, not readable yet: not ours either (read later, by retry_read)
-                self._entries, self._showing = [], {}
+                self._entries, self._showing, self._works = [], {}, {}
                 self._loaded({}, [])
 
     def _load_file(self) -> None:
@@ -236,13 +239,22 @@ class WindowLayout:
                 self._held_since, self._held = None, False  # (not "in use": not there)
                 return
             data = paths.read_json(self._file)
-            pairs, showing = [], {}
+            pairs, showing, works = [], {}, {}
             for setup, s in read_setups(data):
                 pairs += [(Entry.from_json(e, setup), e) for e in s.get("Windows") or []]
                 shown = {str(k): int(v) for k, v in (s.get("Showing") or {}).items() if is_int(v)}
                 if shown:
                     showing[setup] = shown
-            self._entries, self._showing = [e for e, _ in pairs], showing
+                work = s.get("Work")
+                if isinstance(work, dict):
+                    rects = {str(k): tuple(v) for k, v in work.items()
+                             if isinstance(v, list) and len(v) == 4 and all(is_int(n) for n in v)}
+                    shift = s.get("Shift")
+                    shift = tuple(shift) if isinstance(shift, list) and len(shift) == 2 and all(
+                        is_int(n) for n in shift) else (0, 0)
+                    if rects:
+                        works[setup] = (rects, shift)
+            self._entries, self._showing, self._works = [e for e, _ in pairs], showing, works
             self._unread = False
             self._held_since = None
             self._loaded(data, pairs)
@@ -261,7 +273,7 @@ class WindowLayout:
                 self._held = now - self._held_since < paths.HELD_REFUSED_S
         except Exception:  # noqa: BLE001 - damaged: nothing saved
             self._unread = False
-            self._entries, self._showing = [], {}
+            self._entries, self._showing, self._works = [], {}, {}
             self._loaded({}, [])
 
     def _loaded(self, data: dict, pairs: list[tuple[Entry, dict]]) -> None:
@@ -381,7 +393,8 @@ class WindowLayout:
 
     # ---- saving (manual only)
 
-    def save(self, windows: list[Place], showing: dict[str, int]) -> int:
+    def save(self, windows: list[Place], showing: dict[str, int], works: dict | None = None,
+             shift: tuple = (0, 0)) -> int:
         """Tray "Save": replaces the save of the display setup in use with where the given windows
         are now and which desktop each display shows, and writes layout.json. Other setups' saves are
         kept. Returns the number of windows saved, -1 if layout.json could not be written, or
@@ -406,30 +419,53 @@ class WindowLayout:
         new_showing = {k: v for k, v in self._showing.items() if k != setup}
         if showing:
             new_showing[setup] = dict(showing)
-        if not write_json(self._file, self._data(entries, new_showing)):
+        new_works = {k: v for k, v in self._works.items() if k != setup}
+        if works:  # (each display's work area now: Edit draws this layout while other displays are attached)
+            new_works[setup] = ({k: tuple(v) for k, v in works.items()}, tuple(shift))
+        if not write_json(self._file, self._data(entries, new_showing, new_works)):
             return -1  # not written: the last real save stays what Load uses
-        self._entries, self._bound, self._showing = entries, bound, new_showing
+        self._entries, self._bound, self._showing, self._works = entries, bound, new_showing, new_works
         return count
 
-    def saved(self) -> tuple[list[Entry], dict[str, int]]:
-        # The display setup in use's saved windows and shown desktops (tray "Edit")
-        setup = self._setup
+    def saved(self, setup: tuple | None = None) -> tuple[list[Entry], dict[str, int]]:
+        # A display setup's saved windows and shown desktops (tray "Edit"; None: the one in use)
+        setup = self._setup if setup is None else setup
         return [e for e in self._entries if e.Setup == setup], dict(self._showing.get(setup, {}))
 
-    def write_edit(self, fields: dict, showing: dict[str, int]) -> int:
-        # Tray "Edit": `fields` = {entry of the setup in use: {field: new value}} and the setup's shown
-        # desktops; written to layout.json, other setups kept. Only once written are the entries
-        # changed, in place (windows bound to them stay bound). 0 = written; -1 not written;
-        # read_problem's codes; CHANGED when an entry is no longer in the save (read again meanwhile)
+    @property
+    def current_setup(self) -> tuple:
+        # the display setup in use (use_setup)
+        return self._setup
+
+    def setups(self) -> list[tuple]:
+        # Every display setup with a save (windows or shown desktops), in the file's order (Edit's Layout list)
+        out = list(dict.fromkeys(e.Setup for e in self._entries))
+        out += [k for k in self._showing if k not in out]
+        return out
+
+    def work_of(self, setup: tuple):
+        # ({display name: work area when saved}, main work-area top-left then), or None (saved before 1.2.1)
+        return self._works.get(setup)
+
+    def write_edit(self, fields: dict, showing: dict[str, int], removed=(), setup: tuple | None = None) -> int:
+        # Tray "Edit": `fields` = {entry of the setup in use: {field: new value}}, the setup's shown
+        # desktops and `removed` (entries deleted from the save); written to layout.json, other setups
+        # kept. Only once written are the entries changed, in place (windows bound to them stay bound),
+        # and the removed ones dropped (their windows unbound). 0 = written; -1 not written;
+        # read_problem's codes; CHANGED when an entry is no longer in the save (read again meanwhile).
+        # `setup`: the display setup edited (None: the one in use)
         problem = self.read_problem()
         if problem:
             return problem
-        setup = self._setup
+        setup = self._setup if setup is None else setup
         mine = {e for e in self._entries if e.Setup == setup}
-        if any(e not in mine for e in fields):
+        removed = set(removed)
+        if any(e not in mine for e in fields) or any(e not in mine for e in removed):
             return CHANGED
         entries = []
         for e in self._entries:
+            if e in removed:
+                continue
             f = fields.get(e)
             if f:
                 c = Entry(Setup=e.Setup, **{k: getattr(e, k) for k in _FIELDS})
@@ -447,6 +483,9 @@ class WindowLayout:
             for k, v in f.items():
                 if k in _FIELDS:
                     setattr(e, k, v)
+        if removed:
+            self._entries = [e for e in self._entries if e not in removed]
+            self._bound = {h: e for h, e in self._bound.items() if e not in removed}
         self._showing = new_showing
         return 0
 
@@ -455,6 +494,7 @@ class WindowLayout:
         written now, it is written by a later sync (flush): the cleared save must not come back."""
         self._entries.clear()
         self._showing.clear()
+        self._works.clear()
         self._bound.clear()
         self._unread = False  # (cleared: whatever the file held is replaced, read or not)
         self._dirty = not self._write()
@@ -501,11 +541,16 @@ class WindowLayout:
             return False  # never written over a file not read yet: it would erase what it holds
         return write_json(self._file, self._data())
 
-    def _data(self, entries: list[Entry] | None = None, showing: dict | None = None) -> dict:
-        """layout.json: {"Setups": [{"Displays": [...], "Windows": [...], "Showing": {...}}]}."""
+    def _data(self, entries: list[Entry] | None = None, showing: dict | None = None, works: dict | None = None) -> dict:
+        """layout.json: {"Setups": [{"Displays": [...], "Windows": [...], "Showing": {...}, "Work": {...},
+        "Shift": [x, y]}]}."""
         setups = group_setups(self._entries if entries is None else entries, Entry.to_json)
         for key, shown in (self._showing if showing is None else showing).items():
             setups.setdefault(key, {"Displays": list(key), "Windows": []})["Showing"] = shown
+        for key, (rects, shift) in (self._works if works is None else works).items():
+            if key in setups:  # (a setup whose save is gone takes its work areas with it)
+                setups[key]["Work"] = {k: list(v) for k, v in rects.items()}
+                setups[key]["Shift"] = list(shift)
         return {"Setups": list(setups.values())}
 
     # ---- applying
