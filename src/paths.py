@@ -136,7 +136,7 @@ def forget_failures(folder: str | None = None) -> None:
 # ours, a bad format), or of a NEWER format (a hacked file, or an older version installed again, e.g.
 # from a backup or on a new computer). The user is asked (tray: Quit, or delete the files and start
 # them fresh; never converted back or repaired); until answered it reads as damaged (ValueError).
-FORMAT = 7
+FORMAT = 8
 FORMAT_KEY = "Format"
 
 
@@ -180,11 +180,20 @@ def _from_5(name: str, data: dict) -> dict:
 
 def _from_6(name: str, data: dict) -> dict:
     """Format 7: settings.json may carry "Previews" (Enable Overview Previews), "AutoRestore" and "SettleMs"
-    (Auto-restore Layout) and "MachineCode" (Machine-code Scan). Older files have none: their defaults."""
+    (Auto-Restore Applications On Start) and "MachineCode" (Machine-code Scan). Older files have none: their defaults."""
     return data
 
 
-MIGRATIONS: dict[int, object] = {1: _from_1, 2: _from_2, 3: _from_3, 4: _from_4, 5: _from_5, 6: _from_6}  # format n -> fn(file name, data) returning that file's data in format n + 1
+def _from_7(name: str, data: dict) -> dict:
+    """Format 8: places.json may carry "Logon" (the Windows sign-in it was written in) and "Displays" (the
+    displays attached then: Auto-Restore Applications On Start starts that setup's apps). Older files have
+    neither: any sign-in counts as the same, the setup attached at start is used. settings.json no longer
+    carries "RestoreApps" (now Windows' own option): an older file's is ignored. layout.json windows of a
+    Store app may carry "App" (its app id: tray Edit names the app); older ones have none."""
+    return data
+
+
+MIGRATIONS: dict[int, object] = {1: _from_1, 2: _from_2, 3: _from_3, 4: _from_4, 5: _from_5, 6: _from_6, 7: _from_7}  # format n -> fn(file name, data) returning that file's data in format n + 1
 on_unreadable = None  # called with a data file's path when it can't be read at all (tray: the question);
 # returns whether that question covers the file (the error then carries `asked = True`)
 kept: set[str] = set()  # normcased paths waiting for the Quit / Recreate Files answer: never written over

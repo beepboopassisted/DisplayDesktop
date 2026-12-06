@@ -203,6 +203,14 @@ class _Tooltips:
 
 class Overview(G.Window):
     _open: "Overview | None" = None
+    # What a variant (layout_editor.LayoutEditor: the saved desktops) changes: window class, texts, colours
+    CLASS_NAME = "DisplayDesktop.Overview"
+    TITLE, LEGEND, ACTIVE = "ov.title", "ov.legend", "ov.active"
+    MENU_ACTIVE = "ov.menu.activeSuffix"
+    TIP_WINDOW, TIP_HEADER, TIP_ADD, TIP_TRASH = "ov.tip.window", "ov.tip.header", "ov.tip.add", "ov.tip.trash"
+    CAN_GOTO = True  # the move menu's "Go to this window"
+    BG_COLOR, CARD_COLOR, CARD_EDGE = BG, CARD_BG, CARD_BORDER
+    CHIP_COLOR, CHIP_HOVER_COLOR, CHIP_EDGE = CHIP_BG, CHIP_HOVER, CHIP_BORDER
 
     @classmethod
     def is_open(cls) -> bool:
@@ -220,18 +228,18 @@ class Overview(G.Window):
         scr = N.pick_screen(N.screens(), N.cursor_pos())
         if scr is None:
             return  # no display reported right now (Windows is reconfiguring them): nothing to open on
-        Overview(mgr, scr)
+        cls(mgr, scr)
 
     def __init__(self, mgr: DesktopManager, scr: N.Screen):
         super().__init__()
         # Open from the start: building it syncs, and a sync can switch desktops (a desktop brought
         # back after start or "Load"); with the overview counted as open no slide starts
-        Overview._open = self
+        type(self)._open = self
         try:
             self._setup(mgr, scr)
         except BaseException:
-            if Overview._open is self:
-                Overview._open = None
+            if type(self)._open is self:
+                type(self)._open = None
             if self.hwnd:
                 self.destroy()
             raise
@@ -257,9 +265,9 @@ class Overview(G.Window):
 
         l, t, r, b = scr.work
         w, h = r - l, b - t
-        self.create("DisplayDesktop.Overview", N.WS_EX_TOPMOST | N.WS_EX_TOOLWINDOW,
+        self.create(self.CLASS_NAME, N.WS_EX_TOPMOST | N.WS_EX_TOOLWINDOW,
                     N.WS_POPUP | N.WS_VSCROLL, l + w // 12, t + h // 12, w * 10 // 12, h * 10 // 12,
-                    title=L.t("ov.title"))
+                    title=L.t(self.TITLE))
         self._dpi = N.GetDpiForWindow(self.hwnd) or 96
         _SetWindowTheme(self.hwnd, "DarkMode_Explorer", None)  # dark scrollbar (ignored where unsupported)
         self._tips = _Tooltips(self.hwnd)
@@ -329,13 +337,19 @@ class Overview(G.Window):
             y = s(16)
             max_w = max(s(100), cw - s(44))
             f_title = self.font(15, bold=True)
-            tw, th = G.measure_text(hdc, L.t("ov.title"), f_title)
-            self.labels.append(Label(L.t("ov.title"), (x0 + s(4), y, tw, th), f_title, WHITE, G.DT_LEFT | G.DT_SINGLELINE))
+            tw, th = G.measure_text(hdc, L.t(self.TITLE), f_title)
+            self.labels.append(Label(L.t(self.TITLE), (x0 + s(4), y, tw, th), f_title, WHITE, G.DT_LEFT | G.DT_SINGLELINE))
             y += th + s(2)
             f_legend = self.font(9.5)
-            _, lh = G.measure_text(hdc, L.t("ov.legend"), f_legend, max_w - s(4), G.DT_WORDBREAK)
-            self.labels.append(Label(L.t("ov.legend"), (x0 + s(4), y, max_w - s(4), lh), f_legend, TEXT_DIM, G.DT_LEFT | G.DT_WORDBREAK))
+            _, lh = G.measure_text(hdc, L.t(self.LEGEND), f_legend, max_w - s(4), G.DT_WORDBREAK)
+            self.labels.append(Label(L.t(self.LEGEND), (x0 + s(4), y, max_w - s(4), lh), f_legend, TEXT_DIM, G.DT_LEFT | G.DT_WORDBREAK))
             y += lh + s(14)
+            notice = self._notice()
+            if notice:
+                f_notice = self.font(10, bold=True)
+                _, nh = G.measure_text(hdc, notice, f_notice, max_w - s(4), G.DT_WORDBREAK)
+                self.labels.append(Label(notice, (x0 + s(4), y, max_w - s(4), nh), f_notice, ACCENT, G.DT_LEFT | G.DT_WORDBREAK))
+                y += nh + s(10)
 
             card_w, card_h = self._card_size(cw)
             add_w, add_h = s(72), s(216)
@@ -385,6 +399,10 @@ class Overview(G.Window):
         self._update_tooltips()
         self.invalidate()
 
+    def _notice(self) -> str:
+        # An extra line under the legend (none in the Overview)
+        return ""
+
     def _layout_card(self, hdc, mon: MonitorEntry, desk: DesktopEntry, rect, f_header, f_badge) -> Card:
         s = self.s
         x, y, w, h = rect
@@ -398,7 +416,7 @@ class Overview(G.Window):
             right -= ts + s(6)
         badge = None
         if desk.is_current:
-            bw, bh = G.measure_text(hdc, L.t("ov.active"), f_badge)
+            bw, bh = G.measure_text(hdc, L.t(self.ACTIVE), f_badge)
             bw, bh = bw + s(10), bh + s(4)
             badge = (right - bw, y + s(10), bw, bh)
         area = (x + s(10), y + s(40), w - s(20), h - s(50))
@@ -504,12 +522,12 @@ class Overview(G.Window):
 
         for c in self.cards:
             if c.trash:  # first, so it wins over the header band it sits in
-                tools.append((r(c.trash), L.t("ov.tip.trash")))
-            tools.append((r(c.grip), L.t("ov.tip.header")))
+                tools.append((r(c.trash), L.t(self.TIP_TRASH)))
+            tools.append((r(c.grip), L.t(self.TIP_HEADER)))
             for t in c.tiles:
-                tools.append((r(t.rect), t.win.title + "\n" + L.t("ov.tip.window")))
+                tools.append((r(t.rect), t.win.title + "\n" + L.t(self.TIP_WINDOW)))
         for a in self.adds:
-            tools.append((r(a.rect), L.t("ov.tip.add")))
+            tools.append((r(a.rect), L.t(self.TIP_ADD)))
         self._tips.set(tools)
 
     # ------------------------------------------------------------ hit testing
@@ -617,8 +635,8 @@ class Overview(G.Window):
             for icon in self._icons.values():
                 N.destroy_icon(icon)
             self._icons.clear()
-            if Overview._open is self:
-                Overview._open = None
+            if type(self)._open is self:
+                type(self)._open = None
             return 0
         return None
 
@@ -742,7 +760,10 @@ class Overview(G.Window):
         now = self.hit(x, y)
         if now is None or now[0] != press[0] or now[1] is not press[1]:
             return  # released somewhere else: not a click
-        kind = press[0]
+        self._clicked(press[0], press[1])
+
+    def _clicked(self, kind: str, item) -> None:
+        press = (kind, item)
         if kind == "tile":
             h = press[1].win.handle
             self.close()
@@ -770,13 +791,14 @@ class Overview(G.Window):
         for mon in self._mgr.get_layout():
             for desk in mon.desktops:
                 label = L.f("ov.menu.move", mon.ordinal, desk.global_number) + \
-                    (L.t("ov.menu.activeSuffix") if desk.is_current else "")
+                    (L.t(self.MENU_ACTIVE) if desk.is_current else "")
                 G.AppendMenuW(menu, G.MF_STRING, cmd, label)
                 targets[cmd] = (mon.device, desk.local_index)
                 cmd += 1
-        G.AppendMenuW(menu, G.MF_SEPARATOR, 0, None)
         goto = 1000
-        G.AppendMenuW(menu, G.MF_STRING, goto, L.t("ov.menu.goto"))
+        if self.CAN_GOTO:
+            G.AppendMenuW(menu, G.MF_SEPARATOR, 0, None)
+            G.AppendMenuW(menu, G.MF_STRING, goto, L.t("ov.menu.goto"))
         x, y, _, h = tile.rect
         sx, sy = G.client_to_screen(self.hwnd, x, y + h - self._scroll)
         self._acting = True  # the menu must not close the overview
@@ -797,7 +819,7 @@ class Overview(G.Window):
 
     def _paint(self) -> None:
         with G.BufferedPaint(self.hwnd) as (dc, w, h):
-            G.fill_rect(dc, (0, 0, w, h), _c(BG))
+            G.fill_rect(dc, (0, 0, w, h), _c(self.BG_COLOR))
             sc = self._scroll
 
             def vis(rect) -> bool:
@@ -824,8 +846,8 @@ class Overview(G.Window):
         x, y, w, h = c.rect
         y -= sc
         drop = c is self._drop
-        G.fill_rect(dc, (x, y, x + w, y + h), _c(CARD_BG))
-        border = DROP_ACCENT if drop else ACCENT if c.desk.is_current else CARD_BORDER
+        G.fill_rect(dc, (x, y, x + w, y + h), _c(self.CARD_COLOR))
+        border = DROP_ACCENT if drop else ACCENT if c.desk.is_current else self.CARD_EDGE
         with G.Shapes(dc) as sh:
             sh.draw_round((x + 1, y + 1, x + w - 2, y + h - 2), s(10), _a(border),
                           s(2.5) if drop or c.desk.is_current else s(1.5))
@@ -836,12 +858,12 @@ class Overview(G.Window):
                 tx, ty, tw, th = t.rect
                 ty -= sc
                 hover = t is self._hover
-                sh.fill_round((tx, ty, tx + tw - 1, ty + th - 1), s(7), _a(CHIP_HOVER if hover else CHIP_BG))
-                sh.draw_round((tx, ty, tx + tw - 1, ty + th - 1), s(7), _a(ACCENT if hover else CHIP_BORDER),
+                sh.fill_round((tx, ty, tx + tw - 1, ty + th - 1), s(7), _a(self.CHIP_HOVER_COLOR if hover else self.CHIP_COLOR))
+                sh.draw_round((tx, ty, tx + tw - 1, ty + th - 1), s(7), _a(ACCENT if hover else self.CHIP_EDGE),
                               s(2) if hover else s(1))
             if c.more:
                 mx, my, mw, mh = c.more.rect
-                sh.draw_round((mx, my - sc, mx + mw - 1, my - sc + mh - 1), s(7), _a(CHIP_BORDER), s(1), dashed=True)
+                sh.draw_round((mx, my - sc, mx + mw - 1, my - sc + mh - 1), s(7), _a(self.CHIP_EDGE), s(1), dashed=True)
 
         if c.trash:
             self._paint_trash(dc, c.trash, sc, c is self._hover)
@@ -850,7 +872,7 @@ class Overview(G.Window):
                     (hx, hy - sc, hx + hw, hy - sc + hh), _c(WHITE), G.DT_LEFT | G.DT_SINGLELINE)
         if c.badge:
             bx, by, bw, bh = c.badge
-            G.draw_text(dc, L.t("ov.active"), self.font(8, bold=True), (bx, by - sc, bx + bw, by - sc + bh),
+            G.draw_text(dc, L.t(self.ACTIVE), self.font(8, bold=True), (bx, by - sc, bx + bw, by - sc + bh),
                         _c(WHITE), G.DT_CENTER | G.DT_VCENTER | G.DT_SINGLELINE)
         if drop:
             label = L.t("ov.swap") if self._drag and self._drag[0] == "desktop" else L.t("ov.drop")
@@ -876,7 +898,7 @@ class Overview(G.Window):
         color = _a(DELETE_RED if hover else TEXT_DIM)
         with G.Shapes(dc) as sh:
             if hover:
-                sh.fill_round((x, y, x + w, y + h), s(6), _a(CHIP_HOVER))
+                sh.fill_round((x, y, x + w, y + h), s(6), _a(self.CHIP_HOVER_COLOR))
             cx = x + w // 2
             lid_y = y + s(7)
             sh.fill_round((x + s(5), lid_y, x + w - s(5), lid_y + s(2)), s(1), color)       # lid
@@ -923,7 +945,7 @@ class Overview(G.Window):
         y -= sc
         hover = a is self._hover
         with G.Shapes(dc) as sh:
-            sh.draw_round((x + 1, y + 1, x + w - 2, y + h - 2), s(10), _a(ACCENT if hover else CARD_BORDER),
+            sh.draw_round((x + 1, y + 1, x + w - 2, y + h - 2), s(10), _a(ACCENT if hover else self.CARD_EDGE),
                           s(1.5), dashed=True)
         G.draw_text(dc, "+", self.font(20), (x, y, x + w, y + h), _c(ACCENT if hover else TEXT_DIM),
                     G.DT_CENTER | G.DT_VCENTER | G.DT_SINGLELINE)

@@ -2,6 +2,8 @@
 app quits (all or nothing). Temp folders only: never the repo, never the network."""
 from __future__ import annotations
 
+import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
+
 import io
 import json
 import os

@@ -257,6 +257,38 @@ def is_enabled() -> bool:
     return exists() and not _turned_off(APPROVED_FOLDER, LNK)
 
 
+# Windows' own option (Settings > Accounts > Sign-in options: "Automatically save my restartable apps and restart
+# them when I sign back in"): DWORD 1 on, 0 or no value off; it follows Auto-Restore Applications On Start in effect
+# (settings.auto_restore). Test mode: never read nor written (off).
+WINLOGON = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon"
+RESTART_APPS = "RestartApps"
+
+
+def restarts_apps() -> bool:
+    if not can_manage():
+        return False
+    v = _value(WINLOGON, RESTART_APPS)
+    return type(v) is int and v != 0
+
+
+def set_restarts_apps(on: bool) -> bool:
+    # returns the state read back; OSError when it can't be written
+    if not can_manage():
+        return False
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, WINLOGON, 0, winreg.KEY_SET_VALUE) as k:
+        winreg.SetValueEx(k, RESTART_APPS, 0, winreg.REG_DWORD, 1 if on else 0)
+    return restarts_apps()
+
+
+def follow_auto_restore(on: bool) -> bool:
+    # Windows' option set to `on` when it differs (never in test mode); returns whether it was written; OSError
+    # when it can't be
+    if not can_manage() or restarts_apps() == on:
+        return False
+    set_restarts_apps(on)
+    return True
+
+
 def has_run_value() -> bool:
     """Older versions' HKCU Run value is there (refresh() moves it to the shortcut)."""
     return _value(RUN_KEY, VALUE_NAME) is not None

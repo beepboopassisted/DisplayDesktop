@@ -329,7 +329,7 @@ def main() -> int:
         # --- other monitor (mixed DPI): move a window and a whole desktop
         if other is not None:
             mgr3.sync()
-            g2 = h1b.windows["WS Test Gamma"]
+            a2, g2 = h1b.windows["WS Test Alpha"], h1b.windows["WS Test Gamma"]
             mgr3.move_window_to_desktop(g2, other.device, 0)
             check(N.monitor_device_of_window(g2) == other.device and N.is_window_visible(g2),
                   f"window moved to {other.device} (DPI {dpi_of_monitor(other.hmon)})")

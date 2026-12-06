@@ -129,9 +129,13 @@ VK_UP = 0x26
 VK_RIGHT = 0x27
 VK_ESCAPE = 0x1B
 
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
 SWP_NOZORDER = 0x0004
 SWP_NOACTIVATE = 0x0010
 SWP_SHOWWINDOW = 0x0040
+SWP_HIDEWINDOW = 0x0080
+SWP_NOOWNERZORDER = 0x0200
 SWP_ASYNCWINDOWPOS = 0x4000
 HWND_TOPMOST = -1
 HWND_NOTOPMOST = -2
@@ -182,6 +186,18 @@ class WINDOWPLACEMENT(Structure):
 class DISPLAY_DEVICEW(Structure):
     _fields_ = [("cb", DWORD), ("DeviceName", c_wchar * 32), ("DeviceString", c_wchar * 128),
                 ("StateFlags", DWORD), ("DeviceID", c_wchar * 128), ("DeviceKey", c_wchar * 128)]
+
+
+class DEVMODEW(Structure):  # (the display form: 220 bytes)
+    _fields_ = [("dmDeviceName", c_wchar * 32), ("dmSpecVersion", ctypes.c_ushort), ("dmDriverVersion", ctypes.c_ushort),
+                ("dmSize", ctypes.c_ushort), ("dmDriverExtra", ctypes.c_ushort), ("dmFields", DWORD),
+                ("dmPosition", POINT), ("dmDisplayOrientation", DWORD), ("dmDisplayFixedOutput", DWORD),
+                ("dmColor", ctypes.c_short), ("dmDuplex", ctypes.c_short), ("dmYResolution", ctypes.c_short),
+                ("dmTTOption", ctypes.c_short), ("dmCollate", ctypes.c_short), ("dmFormName", c_wchar * 32),
+                ("dmLogPixels", ctypes.c_ushort), ("dmBitsPerPel", DWORD), ("dmPelsWidth", DWORD),
+                ("dmPelsHeight", DWORD), ("dmDisplayFlags", DWORD), ("dmDisplayFrequency", DWORD),
+                ("dmICMMethod", DWORD), ("dmICMIntent", DWORD), ("dmMediaType", DWORD), ("dmDitherType", DWORD),
+                ("dmReserved1", DWORD), ("dmReserved2", DWORD), ("dmPanningWidth", DWORD), ("dmPanningHeight", DWORD)]
 
 
 class DWM_THUMBNAIL_PROPERTIES(Structure):
@@ -241,6 +257,7 @@ _SetProcessDpiAwarenessContext = _f(user32, "SetProcessDpiAwarenessContext", BOO
 _GetThreadDpiAwarenessContext = _f(user32, "GetThreadDpiAwarenessContext", H)
 _AreDpiAwarenessContextsEqual = _f(user32, "AreDpiAwarenessContextsEqual", BOOL, H, H)
 _EnumDisplayDevicesW = _f(user32, "EnumDisplayDevicesW", BOOL, c_wchar_p, DWORD, POINTER(DISPLAY_DEVICEW), DWORD)
+_EnumDisplaySettingsW = _f(user32, "EnumDisplaySettingsW", BOOL, c_wchar_p, DWORD, POINTER(DEVMODEW))
 _PrintWindow = _f(user32, "PrintWindow", BOOL, H, H, UINT)
 _DestroyIcon = _f(user32, "DestroyIcon", BOOL, H)
 _CopyIcon = _f(user32, "CopyIcon", H, H)
@@ -407,6 +424,70 @@ def show_window_safe(h: int, cmd: int) -> bool:
     """ShowWindow that does not wait on windows whose thread is not responding (those are shown or
     hidden asynchronously, with the normal fade)."""
     return bool(_ShowWindowAsync(h, cmd)) if is_hung(h) else show_window(h, cmd)
+
+
+# QUIET HIDE/SHOW: SetWindowPos with SWP_HIDEWINDOW / SWP_SHOWWINDOW sends no WM_SHOWWINDOW (ShowWindow
+# does; checked). A full-screen app that set a display mode of its own (e.g. a game-stream client's
+# real fullscreen) puts the desktop's mode back on WM_SHOWWINDOW(FALSE) and sets its own again on
+# WM_SHOWWINDOW(TRUE): two mode changes per switch, the screen dark ~1 s each, the slide unseen.
+# Hidden quietly, the app keeps its mode: the switch is a plain switch.
+_QUIET = SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER
+ENUM_CURRENT_SETTINGS, ENUM_REGISTRY_SETTINGS = 0xFFFFFFFF, 0xFFFFFFFE  # (-1, -2 as DWORD)
+_DM_SIZE = sizeof(DEVMODEW)
+
+
+def _display_mode(device: str, which: int) -> DEVMODEW | None:
+    dm = DEVMODEW()
+    dm.dmSize = _DM_SIZE
+    return dm if _EnumDisplaySettingsW(device, which, byref(dm)) else None
+
+
+def holds_display_mode(h: int) -> bool:
+    # The window covers its whole monitor while that monitor runs a temporary mode (another refresh
+    # rate or colour depth than its saved one) at the SAME resolution: hidden quietly, the mode stays
+    # while its desktop is hidden. Another resolution: False (the other desktops never run at an
+    # app's resolution; that window keeps ShowWindow and its mode changes). Cheapest checks first:
+    # only a full-screen window gets to the display settings.
+    r = RECT()
+    if not _GetWindowRect(h, byref(r)):
+        return False
+    mi = _monitor_info(_MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST))
+    if mi is None:
+        return False
+    m = mi.rcMonitor
+    if r.left > m.left or r.top > m.top or r.right < m.right or r.bottom < m.bottom:
+        return False
+    now = _display_mode(mi.szDevice, ENUM_CURRENT_SETTINGS)
+    saved = _display_mode(mi.szDevice, ENUM_REGISTRY_SETTINGS)
+    if now is None or saved is None:
+        return False
+    return ((now.dmPelsWidth, now.dmPelsHeight) == (saved.dmPelsWidth, saved.dmPelsHeight)
+            and (now.dmDisplayFrequency, now.dmBitsPerPel) != (saved.dmDisplayFrequency, saved.dmBitsPerPel))
+
+
+def hide_quietly(h: int) -> bool:
+    # Hidden without WM_SHOWWINDOW and without the DWM fade; True when it was visible and now is not
+    # (as show_window(h, SW_HIDE) answers)
+    if not _IsWindowVisible(h):
+        return False
+    _DwmSetTransitions(h, DWMWA_TRANSITIONS_FORCEDISABLED, _TRANSITIONS_OFF, 4)
+    try:
+        _SetWindowPos(h, 0, 0, 0, 0, 0, _QUIET | SWP_HIDEWINDOW)
+    finally:
+        _DwmSetTransitions(h, DWMWA_TRANSITIONS_FORCEDISABLED, _TRANSITIONS_ON, 4)
+    return not _IsWindowVisible(h)
+
+
+def show_quietly(h: int) -> bool:
+    # Shown without WM_SHOWWINDOW, not activated, in its z-order place (as SW_SHOWNA); a hung window's
+    # show is asynchronous (never waits on it)
+    if is_hung(h):
+        return bool(_SetWindowPos(h, 0, 0, 0, 0, 0, _QUIET | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS))
+    _DwmSetTransitions(h, DWMWA_TRANSITIONS_FORCEDISABLED, _TRANSITIONS_OFF, 4)
+    try:
+        return bool(_SetWindowPos(h, 0, 0, 0, 0, 0, _QUIET | SWP_SHOWWINDOW))
+    finally:
+        _DwmSetTransitions(h, DWMWA_TRANSITIONS_FORCEDISABLED, _TRANSITIONS_ON, 4)
 
 
 def get_root(h: int) -> int:
@@ -712,7 +793,7 @@ def process_started(pid: int) -> int:
         CloseHandle(p)
 
 
-_cmdline_api: list = []  # NtQueryInformationProcess, declared on first use (Restore Applications On Restart)
+_cmdline_api: list = []  # NtQueryInformationProcess, declared on first use (Auto-Restore Applications On Start)
 
 
 def process_command_line(pid: int) -> str:
@@ -765,7 +846,10 @@ def window_app_id(h: int) -> str:
     app's own window inside it says which app it is. "" for other programs."""
     if get_class(h) == FRAME_CLASS:
         core = _FindWindowExW(h, 0, CORE_CLASS, None)
-        return _process_app_id(get_pid(core)) if core else ""
+        if core:
+            return _process_app_id(get_pid(core))
+        from .shortcut import window_app_id as of_store  # (minimized: no app window inside; the frame's own property store)
+        return of_store(h)
     return _process_app_id(get_pid(h))
 
 
@@ -832,6 +916,41 @@ def wall_time() -> float:
     return time.time()
 
 
+_logon: list[int] = []  # this process's sign-in session's logon time, read once
+
+
+def session_logon_time() -> int:
+    """When the Windows session this process runs in was signed in (FILETIME as an int; 0 if it can't
+    be read). Every sign-in gives a new one: a restart, a shutdown with Fast Startup (uptime goes on
+    then) or a sign-out; a Remote Desktop reconnect keeps it. wtsapi32 loaded on first use."""
+    if not _logon:
+        value = 0
+        try:
+            wts = _load("wtsapi32.dll")
+            query = _f(wts, "WTSQuerySessionInformationW", BOOL, c_void_p, DWORD, c_int, POINTER(c_void_p),
+                       POINTER(DWORD))
+            free = _f(wts, "WTSFreeMemory", None, c_void_p)
+            to_session = _f(kernel32, "ProcessIdToSessionId", BOOL, DWORD, POINTER(DWORD))
+            sid = DWORD()
+            if to_session(os.getpid(), byref(sid)):
+                buf, size = c_void_p(), DWORD()
+                if query(None, sid.value, 24, byref(buf), byref(size)) and buf.value:  # WTSSessionInfo
+                    try:
+                        # WTSINFOW: State, SessionId, 6 counters (8 DWORDs), WinStationName[32],
+                        # Domain[17], UserName[21] WCHARs, then ConnectTime, DisconnectTime,
+                        # LastInputTime, LogonTime (LARGE_INTEGERs, 8-aligned)
+                        offset = 4 * 8 + 2 * (32 + 17 + 21)
+                        offset += -offset % 8
+                        if size.value >= offset + 32:
+                            value = ctypes.c_longlong.from_address(buf.value + offset + 24).value
+                    finally:
+                        free(buf)
+        except OSError:
+            value = 0
+        _logon.append(max(int(value), 0))
+    return _logon[0]
+
+
 # ---------------------------------------------------------------- previews
 
 
@@ -878,3 +997,21 @@ def get_window_small_icon(h: int) -> int:
 def destroy_icon(hicon: int) -> None:
     if hicon:
         _DestroyIcon(hicon)
+
+
+_ExtractIconExW = None  # (declared on first use: only the saved-layout editor reads programs' icons)
+
+
+def exe_small_icon(path: str) -> int:
+    # The program file's first small icon (destroy it with destroy_icon), or 0
+    global _ExtractIconExW
+    if not path:
+        return 0
+    if _ExtractIconExW is None:
+        _ExtractIconExW = _f(shell32, "ExtractIconExW", UINT, c_wchar_p, c_int, c_void_p, POINTER(H), UINT)
+    small = H(0)
+    try:
+        _ExtractIconExW(path, 0, None, byref(small), 1)
+    except OSError:
+        return 0
+    return small.value or 0

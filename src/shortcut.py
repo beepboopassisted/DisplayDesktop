@@ -71,6 +71,9 @@ _CoUninitialize = N._f(_ole32, "CoUninitialize", None)
 _CoCreateInstance = N._f(_ole32, "CoCreateInstance", c_long, POINTER(GUID), c_void_p, N.DWORD,
                          POINTER(GUID), POINTER(c_void_p))
 _PropVariantClear = N._f(_ole32, "PropVariantClear", c_long, POINTER(PROPVARIANT))
+_CoTaskMemFree = N._f(_ole32, "CoTaskMemFree", None, c_void_p)
+_SHCreateItemFromParsingName = N._f(N.shell32, "SHCreateItemFromParsingName", c_long, ctypes.c_wchar_p, c_void_p,
+                                    POINTER(GUID), POINTER(c_void_p))
 
 CLSCTX_INPROC_SERVER = 0x1
 COINIT_APARTMENTTHREADED = 0x2
@@ -115,6 +118,65 @@ def _query(obj: c_void_p, iid: str) -> c_void_p:
 
 def _app_id_key() -> PROPERTYKEY:
     return PROPERTYKEY(GUID.of(PKEY_AppUserModel_ID[0]), PKEY_AppUserModel_ID[1])
+
+
+_SHGetPropertyStoreForWindow = N._f(N.shell32, "SHGetPropertyStoreForWindow", c_long, N.H, POINTER(GUID),
+                                    POINTER(c_void_p))
+
+
+def window_app_id(h: int) -> str:
+    # the AppUserModelID in the window's own property store ("" none or unreadable): a Store app's frame
+    # while minimized (its app's window inside is gone then; checked first-hand with a calculator)
+    try:
+        with _Com():
+            store = c_void_p()
+            if _SHGetPropertyStoreForWindow(h, byref(GUID.of(IID_IPropertyStore)), byref(store)) < 0:
+                return ""
+            try:
+                pv, key = PROPVARIANT(), _app_id_key()
+                _call(store, _PS_GET_VALUE, (POINTER(PROPERTYKEY), byref(key)), (POINTER(PROPVARIANT), byref(pv)))
+                try:
+                    return ctypes.wstring_at(pv.ptr) if pv.vt == VT_LPWSTR and pv.ptr else ""
+                finally:
+                    _PropVariantClear(byref(pv))
+            finally:
+                _release(store)
+    except OSError:
+        return ""
+
+
+IID_IShellItem = "{43826D1E-E718-42EE-BC55-A1E261C37BFE}"
+_SI_GET_DISPLAY_NAME = 5  # IShellItem::GetDisplayName
+_app_names: dict[str, str] = {}  # app id -> its name ("" none); capped at APP_NAMES_MAX
+APP_NAMES_MAX = 256
+
+
+def app_name(app_id: str) -> str:
+    # A packaged app's name as the Start menu shows it ("Calculator"), from its app id; "" when Windows
+    # doesn't know it (uninstalled) or on any failure. The shell item shell:AppsFolder\<id>, asked once per id
+    if app_id in _app_names:
+        return _app_names[app_id]
+    name = ""
+    try:
+        with _Com():
+            item = c_void_p()
+            iid = GUID.of(IID_IShellItem)
+            if _SHCreateItemFromParsingName("shell:AppsFolder\\" + app_id, None, byref(iid), byref(item)) >= 0:
+                try:
+                    out = c_void_p()
+                    _call(item, _SI_GET_DISPLAY_NAME, (ctypes.c_int, 0), (POINTER(c_void_p), byref(out)))  # SIGDN_NORMALDISPLAY
+                    try:
+                        name = ctypes.wstring_at(out.value) if out.value else ""
+                    finally:
+                        _CoTaskMemFree(out)
+                finally:
+                    _release(item)
+    except OSError:
+        name = ""
+    if len(_app_names) >= APP_NAMES_MAX:
+        _app_names.clear()
+    _app_names[app_id] = name
+    return name
 
 
 class _Com:

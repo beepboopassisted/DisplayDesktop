@@ -2,6 +2,8 @@
 code instead of a ctypes callback per window. Same windows, same order; every fallback to the ctypes path."""
 from __future__ import annotations
 
+import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
+
 import ctypes
 import os
 import shutil
@@ -253,7 +255,7 @@ class Setting(unittest.TestCase):
 
     def test_settings_files_got_a_new_revision(self):
         from src import paths
-        self.assertEqual(paths.FORMAT, 7)
+        self.assertGreaterEqual(paths.FORMAT, 7)
         self.assertIs(paths.MIGRATIONS[6], paths._from_6)
         self.assertIn("MachineCode", paths._from_6.__doc__)
 

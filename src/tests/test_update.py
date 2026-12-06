@@ -2,6 +2,8 @@
 touches the network (urlopen is replaced)."""
 from __future__ import annotations
 
+import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
+
 import io
 import json
 import os

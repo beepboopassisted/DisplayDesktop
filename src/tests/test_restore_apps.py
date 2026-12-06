@@ -1,7 +1,9 @@
-"""Restore Applications On Restart: places.json records each window's command line and packaged app
+"""Auto-Restore Applications On Start: places.json records each window's command line and packaged app
 id; after a Windows restart (never after a restart of DisplayDesktop alone) the apps that were open
 start again, once, RELAUNCH_AFTER_MS after the start. No real program is ever started."""
 from __future__ import annotations
+
+import winlogon_guard  # (never Windows' real "restart apps" option)
 
 import json
 import os
@@ -253,6 +255,140 @@ class Relaunch(Base):
         self.assertEqual(self.win.windows[b].rect, (100, 100, 900, 700), "its last known place")
 
 
+class StoreAppWindows(Base):
+    # A packaged app with several windows, each its own process (a calculator: a start = one more window):
+    # started again until every window of it is back; one at a time (an app reopening its own windows
+    # gets them back with one start); nothing more once a start brings none
+    DEV = r"\\.\DISPLAY1"
+    RECTS = [(100, 100, 500, 600), (520, 100, 920, 600), (940, 100, 1340, 600)]
+
+    def setUp(self):
+        super().setUp()
+        hs = [self.open("Calculator", pid=201 + i, app=CALC, rect=r, **STORE) for i, r in enumerate(self.RECTS)]
+        m = self.manager(restore_apps=False)
+        m.sync()
+        self.win.advance(STARTUP_GRACE_MS + 1)
+        m.sync()
+        m.create_desktop_and_switch(self.DEV)
+        m.switch_to(self.DEV, 0)
+        m.move_window_to_desktop(hs[2], self.DEV, 1)
+        m.sync()
+        m.snapshot()
+        m.restore_all()
+        self.win.reboot()
+        self.new = []
+        self.per_start = 1  # windows each start opens
+        self.win.start_app = self.start_app
+        self.started = []
+
+    def start_app(self, app):
+        self.started.append(app)
+        for _ in range(self.per_start):
+            h = self.win.add("Calculator", 0, rect=(60, 60, 400, 500), **STORE)
+            self.win.app_ids[h] = app
+            self.new.append(h)
+
+    def run_for(self, m, ms, step=1000):
+        with mock.patch("subprocess.Popen"), mock.patch.object(DM.paths, "is_test_mode", return_value=False):
+            for _ in range(ms // step):
+                self.win.advance(step)
+                m.sync()
+
+    def test_every_window_of_it_comes_back_to_its_place(self):
+        m = self.manager()
+        logged = []
+        m.log = logged.append
+        m.sync()
+        self.run_for(m, 30_000)
+        self.assertEqual(self.started, [CALC] * 3, "one start per window")
+        self.assertEqual(len(self.new), 3)
+        self.assertEqual(sorted(self.win.windows[h].rect for h in self.new), sorted(self.RECTS),
+                         "each in its own place")
+        self.assertEqual(sorted(m._locate(h)[1] for h in self.new), [0, 0, 1], "and on its own desktop")
+        self.assertEqual(m._places.waiting_for(CALC), 0)
+        self.assertEqual(logged.count("Auto-Restore Applications On Start: started Calculator."), 3,
+                         "named by its package, not the entry point (\"App\")")
+        self.assertFalse(m._app_starts, "nothing left to do")
+
+    def test_the_next_start_waits_the_auto_restore_slider_s_time(self):
+        # the slider's lowest step (0.5 s now), its highest, and the time it is set to; a smaller lowest
+        # step later is tested the same way (syncs here every STEP ms, well under it)
+        from src import settings
+        for n, ms in enumerate(sorted({settings.SETTLE_MIN_MS, settings.SETTLE_MAX_MS, DM.SETTLE_MS})):
+            with self.subTest(ms=ms):
+                if n:
+                    self.setUp()  # (the same session again, from its own folder)
+                ticks, taken = [], []
+                step = max(1, min(50, ms // 10))
+                m = self.manager()
+                m.app_settle_ms = ms  # (the tray: settings.settle_ms_stored())
+                self.win.start_app = lambda app: (ticks.append(self.win.tick), self.start_app(app))
+                m.sync()
+                with mock.patch("subprocess.Popen"), mock.patch.object(DM.paths, "is_test_mode", return_value=False):
+                    last = m._places.waiting_for(CALC)
+                    for _ in range((DM.RELAUNCH_AFTER_MS + 3 * ms) // step + 40):
+                        self.win.advance(step)
+                        m.sync()
+                        left = m._places.waiting_for(CALC)
+                        if left < last:
+                            taken.append(self.win.tick)  # (a window of it took its place)
+                        last = left
+                self.assertEqual(len(ticks), 3, "one start per window")
+                for i in (1, 2):
+                    waited = ticks[i] - taken[i - 1]
+                    self.assertGreaterEqual(waited, ms, "never before the slider's time")
+                    self.assertLess(waited, ms + step, "and right after it")
+                    self.assertEqual(taken[i - 1], ticks[i - 1] + step, "(the window was taken at the next sync)")
+
+    def test_an_app_bringing_back_all_its_windows_at_once_is_started_once(self):
+        self.per_start = 3
+        m = self.manager()
+        m.sync()
+        self.run_for(m, 60_000)
+        self.assertEqual(self.started, [CALC])
+        self.assertEqual(sorted(self.win.windows[h].rect for h in self.new), sorted(self.RECTS))
+
+    def test_a_start_that_brings_no_window_ends_it(self):
+        self.per_start = 0
+        m = self.manager()
+        logged = []
+        m.log = logged.append
+        m.sync()
+        self.run_for(m, 60_000)
+        self.assertEqual(self.started, [CALC], "never started again and again")
+        self.assertTrue(any("brought no window: 3 not started" in t for t in logged), logged)
+        self.assertFalse(m._app_starts)
+
+    def test_a_copy_windows_started_again_comes_first_then_the_missing_ones(self):
+        m = self.manager()
+        m.sync()
+        self.start_app(CALC)  # (Windows' own restart: one window, before DisplayDesktop's turn)
+        self.started.clear()
+        self.run_for(m, 30_000)
+        self.assertEqual(self.started, [CALC] * 2, "only the two still missing")
+        self.assertEqual(sorted(self.win.windows[h].rect for h in self.new), sorted(self.RECTS))
+
+    def test_a_copy_already_running_without_a_window_gets_one_start_after_the_wait(self):
+        m = self.manager()
+        m.sync()
+        bg = self.win.add("Calculator", 0, visible=False, **STORE)
+        self.win.app_ids[bg] = CALC  # (runs, no window yet)
+        self.run_for(m, DM.RELAUNCH_AFTER_MS + DM.APP_WAIT_MS - 2000)
+        self.assertEqual(self.started, [], "waited on first")
+        self.run_for(m, 30_000)
+        self.assertEqual(len(self.started), 3)
+
+    def test_nothing_after_the_startup_grace(self):
+        self.per_start = 0
+        m = self.manager()
+        m.sync()
+        self.run_for(m, DM.RELAUNCH_AFTER_MS)
+        self.win.advance(STARTUP_GRACE_MS)
+        m.sync()
+        self.assertFalse(m._app_starts, "no place waits any more")
+        self.assertEqual(self.started, [CALC])
+
+
 class AppPlacesItsOwnWindows(Base):
     """A browser restoring its own session moves its windows (and shows them) a moment after they open,
     after DisplayDesktop put them back: they are put back again, so every one of them ends in its place,
@@ -280,7 +416,7 @@ class AppPlacesItsOwnWindows(Base):
         self.win.reboot()
         self.m = self.manager(restore_apps=False)
         if self.SETTLE is not None:
-            self.m.settle_ms = self.SETTLE  # (Auto-restore Layout's time from the settings)
+            self.m.settle_ms = self.SETTLE  # (Auto-Restore Applications On Start's time from the settings)
         self.m.sync()
         self.new = [self.win.add(f"Page {i}", 0, exe=self.alpha, cls="BrowserWindowClass", rect=(50, 50, 500, 500))
                     for i in range(3)]
@@ -322,7 +458,7 @@ class AppPlacesItsOwnWindows(Base):
         self.assertEqual(self.where()[0], (0, (600 + DM.SETTLE_TRIES, 300, 1300 + DM.SETTLE_TRIES, 800)),
                          "an app that keeps moving it wins: no endless fight")
 
-    def test_auto_restore_layout_off_leaves_them_where_the_app_puts_them(self):
+    def test_auto_restore_off_leaves_them_where_the_app_puts_them(self):
         self.m.settle_ms = 0
         self.win.advance(100)
         self.app_restores_its_session()
@@ -358,47 +494,298 @@ class AppPlacesItsOwnWindowsSlowly(AppPlacesItsOwnWindows):
         self.assertEqual(self.where(), [(0, self.RECTS[0]), (1, self.RECTS[1]), (2, self.RECTS[2])])
 
 
-class Setting(unittest.TestCase):
+class ShutdownKinds(Relaunch):
+    """Every way Windows ends the session counts: a full restart (uptime from 0), a shutdown with Fast
+    Startup (uptime goes on: only the sign-in is new), a sign-out; and the displays attached at the
+    next sign-in may differ (a monitor still waking up, other Remote Desktop displays)."""
+    EXPECTED = None
+
     def setUp(self):
-        from src import settings
-        self.settings = settings
-        self.tmp = tempfile.mkdtemp(prefix="dd-apps-settings-")
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        p = mock.patch.object(settings, "_path", return_value=os.path.join(self.tmp, "display.desktop.settings.json"))
-        p.start()
-        self.addCleanup(p.stop)
+        super().setUp()
+        self.EXPECTED = sorted([f'"{self.alpha}" --one', f'"{self.alpha}" --three', f'"{self.beta}"'])
 
-    def test_off_by_default(self):
-        self.assertFalse(self.settings.get("RestoreApps"))
+    def fast_startup_shutdown(self):
+        """The apps close with the session, DisplayDesktop's last record is written, the kernel is
+        resumed at the next power-on (uptime and the clock go on), and the user signs in again."""
+        m = self.run_then_reboot(reboot=False)
+        for h in list(self.win.windows):
+            self.win.close(h)
+        self.win.advance(90_000)
+        self.win.logon += 1
+        self.win.next_pid = 9000
+        return m
 
-    def test_the_settings_checkbox_stores_it(self):
+    def test_a_shutdown_with_fast_startup_starts_the_apps_again(self):
+        self.fast_startup_shutdown()
+        m2 = self.manager()
+        self.assertTrue(m2._places.last_boot, "another sign-in")
+        popen = self.relaunch(m2)
+        self.assertEqual(self.started(popen), self.EXPECTED)
+        self.assertEqual(self.win.started_apps, [CALC])
+
+    def test_the_apps_closing_before_displaydesktop_s_last_record_still_start_again(self):
+        self.open("Beta", self.beta, 102, cmd=f'"{self.beta}"')
+        m = self.manager()
+        m.sync()
+        self.win.advance(STARTUP_GRACE_MS + 1)
+        m.sync()
+        for h in list(self.win.windows):
+            self.win.close(h)  # (closed by the shutdown first)
+        self.win.advance(1_000)
+        m.sync()
+        m.snapshot()
+        m.restore_all()
+        self.win.reboot()
+        popen = self.relaunch(self.manager())
+        self.assertEqual(self.started(popen), [f'"{self.beta}"'])
+
+    def test_with_fewer_displays_at_sign_in_the_apps_still_start(self):
+        self.run_then_reboot()
+        self.assertEqual(self.places()["Displays"], ["MON-A", "MON-B"])
+        self.win.screen_list.pop(1)  # (display 2 not there yet)
+        popen = self.relaunch(self.manager())
+        self.assertEqual(self.started(popen), self.EXPECTED)
+
+    def test_the_apps_of_the_last_setup_not_another_setup_s_older_ones(self):
+        self.open("Beta", self.beta, 102, cmd=f'"{self.beta}"')
+        m = self.manager()
+        m.sync()
+        self.win.advance(STARTUP_GRACE_MS + 1)
+        m.sync()
+        scr = self.win.screen_list.pop(1)  # one display: alpha opened there, beta closed
+        m.sync()
+        self.win.advance(DM.SETUP_SETTLE_MS)
+        m.sync()
+        self.open("Alpha 1", self.alpha, 101, cmd=f'"{self.alpha}" --one')
+        self.win.close(next(h for h, w in self.win.windows.items() if w.title == "Beta"))
+        m.sync()
+        self.win.advance(60_000)  # (closed by the user a minute before the shutdown)
+        m.sync()
+        m.snapshot()
+        m.restore_all()
+        self.win.reboot()
+        self.win.screen_list.append(scr)  # both displays at the next sign-in
+        popen = self.relaunch(self.manager())
+        self.assertEqual(self.started(popen), [f'"{self.alpha}" --one'], "never the other setup's beta")
+
+    def test_a_format_7_file_without_sign_in_and_displays_still_works_after_a_restart(self):
+        self.run_then_reboot()
+        path = os.path.join(self.dir, PLACES_FILE)
+        data = self.places()
+        del data["Logon"], data["Displays"]
+        data["Format"] = 7
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        popen = self.relaunch(self.manager())
+        self.assertEqual(self.started(popen), self.EXPECTED)
+
+    def test_the_sign_in_is_written(self):
+        self.run_then_reboot(reboot=False)
+        self.assertEqual(self.places()["Logon"], self.win.logon)
+        self.assertEqual(paths.FORMAT, 8)
+        self.assertIs(paths.MIGRATIONS[7], paths._from_7)
+
+    def test_displaydesktop_alone_restarted_in_the_same_sign_in_starts_nothing_and_says_why(self):
+        self.run_then_reboot(reboot=False)
+        m2 = self.manager()
+        logged = []
+        m2.log = logged.append
+        popen = self.relaunch(m2)
+        popen.assert_not_called()
+        self.assertTrue(any("nothing to start" in t for t in logged), logged)
+
+    def test_an_app_that_already_runs_is_named_in_the_log(self):
+        self.run_then_reboot()
+        m2 = self.manager()
+        logged = []
+        m2.log = logged.append
+        self.win.add("Splash", 0, exe=self.beta, cls="Splash", visible=False)
+        self.relaunch(m2)
+        self.assertIn("Auto-Restore Applications On Start: beta.exe already runs.", logged)
+
+
+class Setting(unittest.TestCase):
+    # Windows' RestartApps value (Winlogon) follows Auto-Restore Applications On Start; here a throw-away HKCU key
+    KEY = r"Software\DisplayDesktop (unit test winlogon)"
+
+    def setUp(self):
+        import winreg
+        from src import startup
+        self.winreg, self.startup = winreg, startup
+        self.real = startup._value(winlogon_guard.REAL, startup.RESTART_APPS)
+        self.drop()
+        self.addCleanup(self.drop)
+        for p in (mock.patch.object(startup, "WINLOGON", self.KEY),
+                  mock.patch.object(startup, "can_manage", return_value=True)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def tearDown(self):
+        s = self.startup
+        self.assertEqual(s._value(winlogon_guard.REAL, s.RESTART_APPS), self.real, "the real value is never touched")
+
+    def drop(self):
+        try:
+            self.winreg.DeleteKey(self.winreg.HKEY_CURRENT_USER, self.KEY)
+        except FileNotFoundError:
+            pass
+
+    def stored(self):
+        return self.startup._value(self.KEY, self.startup.RESTART_APPS)
+
+    def test_off_without_a_value(self):
+        self.assertIs(self.startup.restarts_apps(), False)
+
+    def test_windows_values(self):
+        import winreg
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.KEY) as k:
+            for data, kind, on in ((1, winreg.REG_DWORD, True), (0, winreg.REG_DWORD, False),
+                                   ("1", winreg.REG_SZ, False)):
+                winreg.SetValueEx(k, self.startup.RESTART_APPS, 0, kind, data)
+                self.assertIs(self.startup.restarts_apps(), on, (data, kind))
+
+    # (a Settings dialog with no controls; the settings in a dict, Start With Windows as `startup_on` says)
+    def dialog(self, SW, told, startup_on=True):
+        self.stored_settings = dict(SW.settings.DEFAULTS)
+        for p in (mock.patch.object(SW.settings, "get", side_effect=self.stored_settings.__getitem__),
+                  mock.patch.object(SW.settings, "set", side_effect=self.stored_settings.__setitem__),
+                  mock.patch.object(self.startup, "is_enabled", side_effect=lambda: self.startup_on)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.startup_on = startup_on
+        dlg = SimpleNamespace(_controls={}, _on_settle=told.append, _show_auto_restore=lambda: None,
+                              _follow_auto_restore=SW.SettingsWindow._follow_auto_restore)
+        dlg._auto_restore_changed = lambda: SW.SettingsWindow._auto_restore_changed(dlg)
+        return dlg
+
+    def test_the_checkbox_sets_the_setting_and_windows_option(self):
         from src import settings_window as SW
+        told = []
+        dlg = self.dialog(SW, told)
         with mock.patch.object(SW.console, "log") as log:
-            self.assertIs(SW.SettingsWindow._set_restore_apps(True), True)
-            self.assertTrue(self.settings.get("RestoreApps"))
-            self.assertIs(SW.SettingsWindow._set_restore_apps(False), False)
-        self.assertFalse(self.settings.get("RestoreApps"))
-        self.assertIn("Restore Applications On Restart: off.", log.call_args.args[0])
+            self.assertIs(SW.SettingsWindow._set_auto_restore(dlg, False), False)
+            self.assertIs(self.stored(), None, "Windows' option off already: nothing written")
+            self.assertIs(SW.SettingsWindow._set_auto_restore(dlg, True), True)
+            self.assertEqual((self.stored(), self.stored_settings["AutoRestore"]), (1, True))
+            self.assertIs(SW.SettingsWindow._set_auto_restore(dlg, False), False)
+        self.assertEqual((self.stored(), self.stored_settings["AutoRestore"]), (0, False))
+        self.assertEqual(told, [0, 1000, 0], "the manager's put-back time: off, on, off")
+        logged = [c.args[0] for c in log.call_args_list]
+        self.assertIn("Auto-Restore Applications On Start: off.", logged)
+        self.assertIn("Windows' restart apps option: on.", logged)
 
-    def test_the_checkbox_is_the_third_option_row(self):
+    def test_without_start_with_windows_it_is_not_in_effect(self):
+        from src import settings_window as SW
+        told = []
+        dlg = self.dialog(SW, told, startup_on=False)
+        with mock.patch.object(SW.console, "log"):
+            SW.SettingsWindow._set_auto_restore(dlg, True)
+        self.assertEqual((self.stored(), told), (None, [0]), "stored on, but Windows' option off, no put-back")
+        self.assertIs(self.stored_settings["AutoRestore"], True)
+
+    def test_start_with_windows_turns_it_on_and_off(self):
+        from src import settings_window as SW
+        told = []
+        dlg = self.dialog(SW, told, startup_on=False)
+
+        def set_enabled(on):
+            self.startup_on = on
+            return on
+        with mock.patch.object(self.startup, "set_enabled", side_effect=set_enabled), \
+                mock.patch.object(SW.console, "log"):
+            self.assertIs(SW.SettingsWindow._set_startup(dlg, True), True)
+            self.assertEqual((self.stored(), told), (1, [1000]))
+            self.assertIs(SW.SettingsWindow._set_startup(dlg, False), False)
+        self.assertEqual((self.stored(), told), (0, [1000, 0]))
+
+    def test_a_write_failure_is_told(self):
+        from src import settings_window as SW
+        dlg = self.dialog(SW, [])
+        with mock.patch.object(self.startup.winreg, "SetValueEx", side_effect=PermissionError(5, "Access is denied")), \
+                mock.patch.object(SW.console, "log"), mock.patch.object(SW.G, "message_box") as box:
+            self.assertIs(SW.SettingsWindow._set_auto_restore(dlg, True), True)
+        self.assertIn("could not be changed", box.call_args.args[0])
+        self.assertIs(self.startup.restarts_apps(), False)
+
+    def test_test_mode_never_reads_nor_writes_it(self):
+        with mock.patch.object(self.startup, "can_manage", return_value=False), \
+                mock.patch.object(self.startup.winreg, "OpenKey") as op, \
+                mock.patch.object(self.startup.winreg, "CreateKeyEx") as cr:
+            self.assertIs(self.startup.set_restarts_apps(True), False)
+            self.assertIs(self.startup.restarts_apps(), False)
+            self.assertIs(self.startup.follow_auto_restore(True), False)
+        op.assert_not_called()
+        cr.assert_not_called()
+
+    def test_one_option_under_a_line_with_start_with_windows_right_above(self):
         from src import settings_window as SW
         from src import strings as L
-        self.assertEqual(SW.OPTION_ROWS, 6)
-        self.assertEqual(L.t("settings.restoreApps"), "Restore Applications On Restart")
+        self.assertEqual(SW.OPTION_ROWS, 5)
+        self.assertEqual(L.t("settings.autoRestore"), "Auto-Restore Applications On Start")
+        self.assertNotIn("settings.restoreApps", L._TEXT, "one option: the other is merged into it")
+        self.assertFalse(hasattr(SW, "ID_RESTORE_APPS"))
         import inspect
         src = inspect.getsource(SW.SettingsWindow.__init__)
-        at = [src.index(f'"{k}"') for k in ("settings.startMenu", "settings.restoreApps", "settings.gpu")]
-        self.assertEqual(at, sorted(at), "right under Add To Start Menu, above Use GPU Acceleration")
+        at = [src.index(f'"{k}"') for k in ("settings.gpu", "settings.startup", "settings.autoRestore",
+                                            "settings.advanced")]
+        self.assertEqual(at, sorted(at), "Use GPU Acceleration, then Start With Windows right above it")
+        self.assertEqual(SW.RULE_ABOVE, 3, "the line is above the 4th row, Start With Windows")
+        self.assertIn("SS_ETCHEDHORZ, ID_RULE,", src)
+        self.assertLess(src.index("SS_ETCHEDHORZ, ID_RULE_ADVANCED"), src.index('"settings.advanced"'),
+                        "the same line above Show Advanced")
 
-    def test_a_folder_move_applies_it_to_the_manager(self):
+    def test_greyed_while_start_with_windows_is_off_and_the_slider_while_not_in_effect(self):
+        from src import settings_window as SW
+        enabled = {}
+        for usable, on in ((False, False), (False, True), (True, False), (True, True)):
+            dlg = SimpleNamespace(_controls={SW.ID_AUTO_RESTORE: 9, SW.ID_SETTLE: 1, SW.ID_SETTLE_VALUE: 2,
+                                             SW.ID_SETTLE_HINT: 3, SW.ID_SETTLE_LABEL: 4},
+                                  _auto_restore_usable=lambda u=usable: u)
+            dlg._show_sliders = lambda show, d=dlg: SW.SettingsWindow._show_sliders(d, show)
+            enabled.clear()
+            with mock.patch.object(SW.settings, "get", side_effect=lambda k, v=on: v), \
+                    mock.patch.object(SW.settings, "stepped", return_value=1000), \
+                    mock.patch.object(SW.G, "SendMessageW"), mock.patch.object(SW, "_SetWindowTextW"), \
+                    mock.patch.object(SW, "_EnableWindow", side_effect=lambda h, e: enabled.__setitem__(h, e)):
+                SW.SettingsWindow._show_auto_restore(dlg)
+            self.assertIs(enabled.pop(9), usable, "the checkbox: greyed while Start With Windows is off")
+            self.assertEqual(set(enabled.values()), {usable and on}, (usable, on))
+            self.assertEqual(len(enabled), 4, "slider, time, hint and label")
+
+    def test_usable_while_start_with_windows_is_ticked_or_in_test_mode(self):
+        from src import settings_window as SW
+        for manage, box, checked, want in ((True, 5, 1, True), (True, 5, 0, False), (True, None, 0, False),
+                                           (False, 5, 0, True)):
+            dlg = SimpleNamespace(_controls={SW.ID_STARTUP: box} if box else {})
+            with mock.patch.object(self.startup, "can_manage", return_value=manage), \
+                    mock.patch.object(SW.G, "SendMessageW", return_value=checked):
+                self.assertIs(SW.SettingsWindow._auto_restore_usable(dlg), want, (manage, box, checked))
+
+    def test_in_effect_only_with_start_with_windows(self):
+        from src import settings
+        for stored, startup_on, manage, want in ((True, True, True, True), (True, False, True, False),
+                                                 (False, True, True, False), (True, False, False, True)):
+            with mock.patch.object(settings, "get", return_value=stored), \
+                    mock.patch.object(self.startup, "is_enabled", return_value=startup_on), \
+                    mock.patch.object(self.startup, "can_manage", return_value=manage):
+                self.assertIs(settings.auto_restore(), want, (stored, startup_on, manage))
+
+    def test_the_tray_start_and_a_folder_move_set_windows_option(self):
+        # (the manager's app starts are read at start only: a folder move leaves them alone)
         from src import tray as T
-        app = SimpleNamespace(mgr=SimpleNamespace(restore_apps=True))
-        self.settings.set("RestoreApps", False)
+        self.startup.set_restarts_apps(True)
+        app = SimpleNamespace(mgr=SimpleNamespace(restore_apps=True, set_previews=mock.Mock(), settle_ms=1000))
         with mock.patch.object(T.gpu, "set_enabled"), mock.patch.object(T.shortcut, "set_enabled"), \
-                mock.patch.object(T.console, "is_open", return_value=False):
+                mock.patch.object(T.console, "is_open", return_value=False), \
+                mock.patch.object(T.console, "log"), \
+                mock.patch.object(T.settings, "get", return_value=False):
             T.TrayApp._apply_options(app)
-        self.assertIs(app.mgr.restore_apps, False)
-
+        self.assertIs(app.mgr.restore_apps, True)
+        self.assertEqual(self.stored(), 0, "the folder's setting (off): Windows' option off")
+        from test_settings import code, init_statements
+        body = init_statements(T.TrayApp.__init__)
+        self.assertIn(code("self.mgr.restore_apps = settings.auto_restore()"), body)
+        self.assertIn(code("self._follow_auto_restore()"), body)
 
 if __name__ == "__main__":
     unittest.main()

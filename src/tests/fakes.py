@@ -27,6 +27,8 @@ class FakeWindow:
     frame: tuple | None = None  # the real frame while maximized (rect = the restored position)
     dpi_scale: float = 1.0     # how the window sees coordinates: < 1 = a DPI-unaware window on a scaled monitor
     flags: int = 0             # WINDOWPLACEMENT flags (WPF_RESTORETOMAXIMIZED)
+    holds_mode: bool = False   # full screen over a monitor in a display mode of its own (holds_display_mode)
+    mode_changes: int = 0      # WM_SHOWWINDOW it got while holding its mode: each one a display mode change
 
 
 @dataclass
@@ -58,6 +60,7 @@ class FakeWin:
         self.tick = 10_000_000
         self._next = 0x1000
         self.calls: list[tuple] = []
+        self.logon = 1  # the sign-in's logon time (session_logon_time)
         self._scale = 1.0  # coordinate view of the current DPI context (in_window_dpi_context)
 
     # ---- coordinates: physical inside, scaled for a DPI-unaware window's context
@@ -110,6 +113,7 @@ class FakeWin:
         self.tick = 60_000
         self.next_pid = getattr(self, "next_pid", 5000) + 1000
         self.boots = getattr(self, "boots", 0) + 1  # every process of the new boot has a new start time
+        self.logon += 1  # (a new sign-in)
 
     def set_clock(self, seconds: float) -> None:
         """The wall clock is set forward or back (time sync, the user): uptime and process start
@@ -146,6 +150,8 @@ class FakeWin:
         if not w:
             return False
         was = w.visible
+        if w.holds_mode and was != (cmd != N.SW_HIDE):
+            w.mode_changes += 1  # (WM_SHOWWINDOW: its app puts the display mode back, or sets its own)
         if cmd == N.SW_HIDE:
             w.visible = False
         else:
@@ -160,6 +166,28 @@ class FakeWin:
 
     def show_window_safe(self, h, cmd):
         return self.show_window(h, cmd)
+
+    def holds_display_mode(self, h):
+        w = self.windows.get(h)
+        return bool(w and w.holds_mode)
+
+    def hide_quietly(self, h):
+        self.calls.append(("quiet hide", h))
+        w = self.windows.get(h)
+        if not w or not w.visible:
+            return False
+        if getattr(self, "quiet_refused", False):
+            return False
+        w.visible = False
+        return True
+
+    def show_quietly(self, h):
+        self.calls.append(("quiet show", h))
+        w = self.windows.get(h)
+        if not w or getattr(self, "quiet_refused", False):
+            return False
+        w.visible = True
+        return True
 
     def get_root(self, h):
         w = self.windows.get(h)
@@ -305,6 +333,8 @@ class FakeWin:
             return True
         w.show_cmd = {N.SW_SHOWMAXIMIZED: 3, N.SW_SHOWMINNOACTIVE: 2}.get(cmd, 1)
         w.frame = self._maximized_frame(w.rect) if w.show_cmd == 3 else None
+        if w.holds_mode and not w.visible:
+            w.mode_changes += 1  # (shown by a placement: WM_SHOWWINDOW too)
         w.visible = True  # SetWindowPlacement with a SHOW command shows the window
         return True
 
@@ -325,6 +355,9 @@ class FakeWin:
     def get_exe_path(self, h):
         w = self.windows.get(h)
         return w.exe if w else ""
+
+    def session_logon_time(self):
+        return self.logon
 
     def tick_count64(self):
         return self.tick

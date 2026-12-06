@@ -2,6 +2,8 @@
 (nothing is shown on screen)."""
 from __future__ import annotations
 
+import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
+
 import ctypes
 import unittest
 from unittest import mock

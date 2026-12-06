@@ -2,10 +2,13 @@
 callback) give the same answers as plain WinDLL calls (a hidden window of the test; nothing shown)."""
 from __future__ import annotations
 
+import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
+
 import ctypes
 import os
 import threading
 import unittest
+from unittest import mock
 
 from src import gui as G
 from src import native as N
@@ -183,6 +186,52 @@ class Preload(unittest.TestCase):
 
     def test_the_app_preloads_before_its_ui_imports(self):
         self.assertEqual(self.child("main"), "[(('d3d11.dll', 'dcomp.dll', 'dxgi.dll'), [])]")
+
+
+class StoreAppId(unittest.TestCase):
+    # a Store app's frame says its app by the app window inside; minimized that one is gone (checked with a
+    # real calculator), so the frame's own property store says it (Auto-Restore Applications On Start)
+    def test_a_frame_without_its_app_window_asks_its_property_store(self):
+        from src import shortcut
+        with mock.patch.object(N, "get_class", return_value=N.FRAME_CLASS), \
+                mock.patch.object(N, "_FindWindowExW", return_value=0), \
+                mock.patch.object(shortcut, "window_app_id", return_value="Calc!App") as store:
+            self.assertEqual(N.window_app_id(0x1234), "Calc!App")
+        store.assert_called_once_with(0x1234)
+
+    def test_with_its_app_window_inside_that_one_says(self):
+        from src import shortcut
+        with mock.patch.object(N, "get_class", return_value=N.FRAME_CLASS), \
+                mock.patch.object(N, "_FindWindowExW", return_value=0x99), \
+                mock.patch.object(N, "get_pid", return_value=7), \
+                mock.patch.object(N, "_process_app_id", return_value="Calc!App"), \
+                mock.patch.object(shortcut, "window_app_id") as store:
+            self.assertEqual(N.window_app_id(0x1234), "Calc!App")
+        store.assert_not_called()
+
+    def test_the_property_store_of_a_window_without_an_app_id_or_of_no_window_is_empty(self):
+        from src import shortcut
+        w = Hidden()
+        try:
+            self.assertEqual(shortcut.window_app_id(w.hwnd), "")
+        finally:
+            w.destroy()
+        self.assertEqual(shortcut.window_app_id(0x7FFFFFF0), "", "no such window: no error")
+
+
+class SignIn(unittest.TestCase):
+    def test_the_sign_in_s_logon_time_is_read_once(self):
+        import time
+        v = N.session_logon_time()
+        self.assertGreater(v, 0)
+        unix = v / 10_000_000 - 11_644_473_600  # (FILETIME -> seconds since 1970)
+        self.assertLess(unix, time.time(), "signed in before now")
+        with mock.patch.object(N, "_load", side_effect=AssertionError("read again")):
+            self.assertEqual(N.session_logon_time(), v)
+
+    def test_unreadable_is_0_never_an_error(self):
+        with mock.patch.object(N, "_logon", []), mock.patch.object(N, "_load", side_effect=OSError("no dll")):
+            self.assertEqual(N.session_logon_time(), 0)
 
 
 if __name__ == "__main__":

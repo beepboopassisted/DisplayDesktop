@@ -28,7 +28,7 @@ from .testing import window_api
 # The Overview, Settings and the dialogs are imported on first use (their code and memory only once
 # opened): `_ui(name)` imports, `_loaded(name)` never does (None: never opened, so nothing to close)
 _UI = {"Overview": "overview", "SettingsWindow": "settings_window", "RestoreWindow": "restore_window",
-       "RecoveryWindow": "restore_window", "KeyWindow": "restore_window"}
+       "RecoveryWindow": "restore_window", "KeyWindow": "restore_window", "LayoutEditor": "layout_editor"}
 
 
 def _ui(name: str):
@@ -217,10 +217,10 @@ WM_TEST_NEW_DESKTOP = G.WM_APP + 98  # test mode only: the overview's "+" on the
 TEST_FAIL_START_ENV = "DISPLAYDESKTOP_TEST_FAIL_START"  # test mode only: fail right after the first sync
 SYNC_TIMER = 1
 SYNC_INTERVAL_MS = 1000
-SETTLE_SYNC_MS = 250  # while windows put back at start are settling (Auto-restore Layout's delay, 0.5 s up): this often
+SETTLE_SYNC_MS = 250  # while windows put back at start are settling (Auto-Restore Applications On Start's delay, 0.5 s up): this often
 
 ID_OVERVIEW, ID_LOAD, ID_SAVE, ID_CLEAR, ID_SETTINGS, ID_EXIT, ID_CONSOLE, \
-    ID_PREV, ID_NEXT = range(1, 10)
+    ID_PREV, ID_NEXT, ID_EDIT = range(1, 11)
 
 # ---------------------------------------------------------------- tray icon API
 
@@ -299,8 +299,9 @@ class TrayApp(G.Window):
             console.log(f"Start menu entry {done}.")
         self.mgr = DesktopManager(win=window_api())
         self.mgr.log = console.log
-        self.mgr.restore_apps = bool(settings.get("RestoreApps"))  # (Restore Applications On Restart)
-        self.mgr.settle_ms = settings.settle_ms()  # (Auto-restore Layout: before the first sync)
+        self.mgr.restore_apps = settings.auto_restore()  # (Auto-Restore Applications On Start, in effect)
+        self._settle_times()  # (its put-back delay: before the first sync)
+        self._follow_auto_restore()  # (Windows' "restart apps" option follows it)
         self._machine_code()  # (Machine-code Scan: before the first sync)
         self.mgr.set_previews(settings.get("Previews"))  # (Enable Overview Previews: before the first sync)
         # From here on windows can be hidden (the first sync puts windows back on their desktops), and
@@ -640,10 +641,24 @@ class TrayApp(G.Window):
         if N.set_machine_code(want) != want:
             settings.set("MachineCode", False)
 
+    def _settle_times(self) -> None:
+        # Auto-Restore Applications On Start's slider: the manager's settle time (0 while the option is not in
+        # effect) and the wait between starts of a packaged app's windows (the slider's time, on or off)
+        self.mgr.settle_ms = settings.settle_ms()
+        self.mgr.app_settle_ms = settings.settle_ms_stored()
+
+    @staticmethod
+    def _follow_auto_restore() -> None:
+        # Windows' "restart apps" option follows Auto-Restore Applications On Start in effect (never raises)
+        try:
+            if startup.follow_auto_restore(settings.auto_restore()):
+                console.log(f"Windows' restart apps option: {'on' if startup.restarts_apps() else 'off'}.")
+        except OSError as exc:
+            console.log(f"Windows' restart apps option: {exc}")
+
     def _apply_options(self) -> None:
         """The settings that act at once follow the stored ones (after a folder move)."""
-        for step in (lambda: setattr(self.mgr, "restore_apps", bool(settings.get("RestoreApps"))),
-                     lambda: setattr(self.mgr, "settle_ms", settings.settle_ms()),
+        for step in (lambda: TrayApp._settle_times(self), TrayApp._follow_auto_restore,
                      TrayApp._machine_code,
                      lambda: self.mgr.set_previews(settings.get("Previews")),
                      lambda: gpu.set_enabled(settings.get("UseGpu")),
@@ -710,6 +725,7 @@ class TrayApp(G.Window):
             TM.Item(ID_NEXT, L.t("menu.next"), keys, "right"),
             None,
             TM.Item(ID_LOAD, L.t("menu.load")),
+            TM.Item(ID_EDIT, L.t("menu.edit")),
             TM.Item(ID_SAVE, L.t("menu.save")),
             None,
             TM.Item(ID_SETTINGS, L.t("menu.settings")),
@@ -748,7 +764,7 @@ class TrayApp(G.Window):
     def run_command(self, cmd: int) -> None:
         if self.exiting:
             return
-        if cmd in (ID_LOAD, ID_SAVE, ID_CLEAR) and getattr(self, "_asking_unreadable", False):
+        if cmd in (ID_LOAD, ID_EDIT, ID_SAVE, ID_CLEAR) and getattr(self, "_asking_unreadable", False):
             # (Recovery waits for its answer: files it is about are never written meanwhile)
             self.balloon(L.t("msg.recoveryOpen"), warning=True)
             return
@@ -776,6 +792,21 @@ class TrayApp(G.Window):
                     self.balloon(L.t("msg.loadFailed"), warning=True)
                 else:
                     console.log("Loaded saved desktops.")
+        elif cmd == ID_EDIT:  # the saved desktops (layout.json), edited in an Overview-like window
+            result = _ui("LayoutEditor").open(self.mgr)
+            if result == NOT_READ_YET:
+                console.log("Edit not opened: the saved desktops could not be read yet.")
+                self.balloon(L.t("msg.editBusy"), warning=True)
+            elif result == NOT_READABLE:
+                console.log("Edit not opened: the saved desktops can't be read.")
+                self.balloon(L.t("msg.editUnreadable"), warning=True)
+            elif result == LOCKED:
+                console.log("Edit not opened: the saved desktops are encrypted with another key.")
+                self.balloon(L.t("msg.editLocked"), warning=True)
+                self.ask_key(datafolder.current())
+            elif result < 0:
+                console.log("Edit not opened: the settings folder can't be reached.")
+                self.balloon(L.t("msg.editFailed"), warning=True)
         elif cmd == ID_SAVE:
             if self._confirm("msg.saveConfirm"):  # replaces what was saved before
                 count = self.mgr.save_desktops()
@@ -804,7 +835,7 @@ class TrayApp(G.Window):
                                        on_folder=self.folder_changed,
                                        on_encrypt=self.set_encryption, on_remember=self.set_remember,
                                        on_previews=self.mgr.set_previews,
-                                       on_settle=lambda ms: setattr(self.mgr, "settle_ms", ms))
+                                       on_settle=lambda ms: self._settle_times())
         elif cmd == ID_CONSOLE:  # no menu item (it is in Settings): a test-mode command for live tests
             want = not console.is_open()
             if console.set_enabled(want) != want:
@@ -856,7 +887,7 @@ class TrayApp(G.Window):
 
     def _sync_pace(self) -> None:
         """The sync timer: every SYNC_INTERVAL_MS, or SETTLE_SYNC_MS while windows are settling (their app may
-        still move them within Auto-restore Layout's delay: each sync puts them back)."""
+        still move them within Auto-Restore Applications On Start's delay: each sync puts them back)."""
         ms = SETTLE_SYNC_MS if self.mgr.settling else SYNC_INTERVAL_MS
         if ms != self._sync_ms:
             self._sync_ms = ms
@@ -994,6 +1025,7 @@ class TrayApp(G.Window):
                      lambda: [N.UnregisterHotKey(self.hwnd, i) for i in HOTKEY_IDS],
                      # (only what was ever opened: a module never imported has nothing open)
                      lambda: (ov := _loaded("Overview")) is not None and ov.current() and ov.current().close(),
+                     lambda: _close_open("LayoutEditor"),
                      lambda: _close_open("SettingsWindow"), lambda: _close_open("RestoreWindow"),
                      lambda: _close_open("RecoveryWindow"), lambda: _close_open("KeyWindow"),
                      lambda: setattr(paths, "on_write_failed", None),

@@ -2,6 +2,8 @@
 runs the right action."""
 from __future__ import annotations
 
+import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
+
 import shutil
 import tempfile
 import unittest
@@ -25,7 +27,7 @@ class TrayMenu(unittest.TestCase):
     def test_order_labels_and_dividers(self):
         menu = T.TrayApp.menu_items()
         self.assertEqual([it.id if it else None for it in menu],
-                         [T.ID_OVERVIEW, T.ID_PREV, T.ID_NEXT, None, T.ID_LOAD, T.ID_SAVE, None,
+                         [T.ID_OVERVIEW, T.ID_PREV, T.ID_NEXT, None, T.ID_LOAD, T.ID_EDIT, T.ID_SAVE, None,
                           T.ID_SETTINGS, None, T.ID_EXIT])
         shown = {it.id: (it.label, it.keys, it.arrow) for it in menu if it}
         self.assertEqual(shown[T.ID_OVERVIEW], ("Overview", "Ctrl+Alt+", "up"))
@@ -502,10 +504,13 @@ class TrayStartup(unittest.TestCase):
         order, _, _ = self.start()
         self.assertLess(order.index("gpu set up"), order.index("first sync"), order)
 
-    def test_restore_applications_on_restart_follows_the_setting(self):
+    def test_auto_restore_applications_on_start_in_effect_starts_the_apps_and_sets_windows_option(self):
         for on in (True, False):
-            _, _, app = self.start(values={"UseGpu": True, "RestoreApps": on})
+            with mock.patch.object(T.settings, "auto_restore", return_value=on), \
+                    mock.patch.object(T.startup, "follow_auto_restore", return_value=False) as follow:
+                _, _, app = self.start(values={"UseGpu": True})
             self.assertIs(app.mgr.restore_apps, on)
+            follow.assert_called_with(on)
 
     def test_a_failure_after_the_first_sync_shows_the_windows_again(self):
         order, _, result = self.start(fail_after_sync=True)

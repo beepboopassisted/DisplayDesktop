@@ -2,6 +2,8 @@
 files encrypted, re-encrypting a folder, the key popup at start and while running."""
 from __future__ import annotations
 
+import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
+
 import json
 import os
 import shutil

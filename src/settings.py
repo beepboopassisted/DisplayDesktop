@@ -19,11 +19,10 @@ DEFAULTS: dict[str, bool | int | str] = {
     "ShowConsole": False,  # the console viewer opens at start
     "StartMenu": False,    # Add To Start Menu: the entry is added (and kept current) at start
     "UseGpu": True,        # Use GPU Acceleration: each monitor's slide runs on the GPU that drives it
-    "RestoreApps": False,   # Restore Applications On Restart: after a Windows restart, apps that were open start again
     "Previews": True,       # Enable Overview Previews (off: no window captures; hidden windows show as icons)
     "ShowAdvanced": False,  # Settings shows its Advanced options
     "MachineCode": False,   # Machine-code Scan (Settings > Advanced): native.set_machine_code
-    "AutoRestore": True,    # Auto-restore Layout: a window its app moves right after startup put it back is put back again
+    "AutoRestore": True,    # Auto-Restore Applications On Start (with Start With Windows: auto_restore)
     "SettleMs": 1000,       # ... for this long after (ms; RANGES)
 }
 SETTLE_MIN_MS, SETTLE_MAX_MS, SETTLE_STEP_MS = 500, 3000, 500
@@ -38,13 +37,20 @@ def stepped(key: str) -> int:
     return ms if type(ms) is int and lo <= ms <= hi and ms % step == 0 else DEFAULTS[key]
 
 
+def auto_restore() -> bool:
+    # Auto-Restore Applications On Start in effect: its setting, while DisplayDesktop starts with Windows (a
+    # test-mode copy, which never touches the Startup folder: the setting alone)
+    from . import startup
+    return bool(get("AutoRestore")) and (not startup.can_manage() or startup.is_enabled())
+
+
 def settle_ms() -> int:
-    """Auto-restore Layout's time in ms (0: off)."""
-    return settle_ms_stored() if get("AutoRestore") else 0
+    """Auto-Restore Applications On Start's put-back time in ms (0: off)."""
+    return settle_ms_stored() if auto_restore() else 0
 
 
 def settle_ms_stored() -> int:
-    """Auto-restore Layout's slider time in ms, on or off."""
+    """Auto-Restore Applications On Start's slider time in ms, on or off."""
     return stepped("SettleMs")
 _known: dict[str, bool | int | str] | None = None  # the stored values last read or written (None: not yet)
 _dirty = False  # _known has a change not written yet

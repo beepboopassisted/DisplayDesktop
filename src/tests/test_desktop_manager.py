@@ -803,7 +803,7 @@ class SavedLayout(Base):
         self.assertEqual(e["Display"], "MON-A")
         self.assertNotIn("Doc - Editor", raw, "titles are stored only as a hash")
 
-    def test_window_closed_and_reopened_opens_where_created(self):
+    def test_window_closed_and_reopened_goes_back_to_its_desktop_and_position(self):
         a = self.win.add("Report.docx", exe=r"C:\Apps\word.exe", rect=(50, 60, 850, 660))
         self.win.foreground = a
         m = self.manager()
@@ -814,10 +814,12 @@ class SavedLayout(Base):
         m.sync()
         # the user opens it again (new HWND, Windows puts it elsewhere), while desktop 1 is showing
         a2 = self.win.add("Report.docx", exe=r"C:\Apps\word.exe", rect=(300, 300, 700, 700))
+        self.win.foreground = a2
         m.sync()
-        self.assertIn(a2, m.desktops_of(D1)[0], "on the desktop it was created on, not the saved one")
+        self.assertIn(a2, m.desktops_of(D1)[1], "on its own desktop")
+        self.assertEqual(m.current_of(D1), 1, "the window in use: its desktop shown")
         self.assertTrue(self.visible(a2))
-        self.assertEqual(self.win.windows[a2].rect, (300, 300, 700, 700), "not moved")
+        self.assertEqual(self.win.windows[a2].rect, (50, 60, 850, 660), "the closed window's position")
 
     def test_matched_whatever_the_title_only_during_grace(self):
         a = self.win.add("Inbox (3) - Mail", exe=r"C:\Apps\mail.exe", cls="Mail")
@@ -1247,7 +1249,7 @@ class LastKnownPlaces(Base):
         m2.sync()
         b2 = self.win.add("Beta", 0, exe=r"C:\Apps\beta.exe")
         m2.sync()
-        self.assertEqual(self.where(m2, b2), (D1, 0), "this session's places are never reused")
+        self.assertEqual(self.where(m2, b2), (D1, 1), "startup places are never reused: it takes the closed one's (reopened)")
 
     def test_places_nobody_took_are_dropped_after_startup(self):
         m, a, b, c = self.arrange()
@@ -1638,7 +1640,9 @@ class MatchByCount(Base):
         m.sync()
         c = self.win.add("Draft - Editor", 0, rect=(500, 500, 900, 900), **self.ED)
         m.sync()
-        self.assertEqual([self.where(m, h) for h in (a, b, c)], [(D1, 0)] * 3, "after the grace: where they open")
+        self.assertEqual([(self.where(m, h), self.win.windows[h].rect) for h in (a, b, c)],
+                         [((D1, 1), self.P1), ((D2, 0), self.P2), ((D1, 0), (500, 500, 900, 900))],
+                         "after the grace: the closed ones' displays, desktops and positions by number")
         m.load_desktops()
         self.assertEqual((self.where(m, a), self.win.windows[a].rect), ((D1, 1), self.P1), "Load: the first, P1")
         self.assertEqual((self.where(m, b), self.win.windows[b].rect), ((D2, 0), self.P2), "the second, P2")
@@ -1855,6 +1859,7 @@ class LoadBrowserWindows(Base):
         b2 = self.win.add(reopened_title, mon, rect=((300, 300, 1200, 900) if mon == 0 else (2300, 300, 3200, 900)),
                           **self.BROWSER)
         m.sync()
+        m.move_window_to_desktop(b2, dev, 1)  # (it opened where b closed: the user moves it there)
         self.assertEqual(self.where(m, b2), (dev, 1))
         m.load_desktops()
         self.assertEqual(self.where(m, b2), (D2, 0), "back on its saved desktop and display")
@@ -2614,7 +2619,7 @@ class PlacesWrites(Base):
         self.assertEqual(len(self.written), 1, "moved: written once")
         rec = {w["Handle"]: w for w in all_windows(self.written[-1])}
         self.assertEqual((rec[a]["Left"], rec[a]["Top"], rec[a]["Right"], rec[a]["Bottom"]), (150, 120, 950, 720))
-        self.assertEqual(set(self.written[-1]), {"Updated", "UptimeMs", "Setups"})
+        self.assertEqual(set(self.written[-1]), {"Updated", "UptimeMs", "Logon", "Displays", "Setups"})
         self.assertEqual(len(self.written[-1]["Setups"]), 1)
         self.assertEqual(set(self.written[-1]["Setups"][0]), {"Displays", "Windows", "Desktops"})
         self.assertEqual(self.written[-1]["Setups"][0]["Displays"], list(SETUP))

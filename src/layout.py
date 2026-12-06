@@ -37,9 +37,11 @@ SHARED_HOSTS = frozenset({"applicationframehost.exe"})
 NOT_READ_YET = -2  # WindowLayout.save: the save there can't be read right now (not written)
 NOT_READABLE = -3  # ... and not because it is in use (a cloud file not available, no read right)
 LOCKED = -4        # ... because it is encrypted (Encrypt Settings) and no known key opens it
+CHANGED = -5       # write_edit: the save was read again meanwhile (the edit is of entries no longer there)
 
 _FIELDS = ("Exe", "Class", "TitleHash", "Display", "Desktop", "WorkLeft", "WorkTop", "ShowCmd",
-           "Left", "Top", "Right", "Bottom", "Order")
+           "Left", "Top", "Right", "Bottom", "Order", "App")
+# App: a Store app window's app id (SHARED_HOSTS; tray "Edit" shows that app's name), written only when set
 
 
 def setup_key(names) -> tuple:
@@ -65,18 +67,23 @@ class Entry:
 
     def __init__(self, Exe: str = "", Class: str = "", TitleHash: str = "", Display: str = "",  # noqa: N803
                  Desktop: int = 0, WorkLeft: int = 0, WorkTop: int = 0, ShowCmd: int = 0, Left: int = 0,  # noqa: N803
-                 Top: int = 0, Right: int = 0, Bottom: int = 0, Order: int = 0, Setup: tuple = ()):  # noqa: N803
+                 Top: int = 0, Right: int = 0, Bottom: int = 0, Order: int = 0, App: str = "",  # noqa: N803
+                 Setup: tuple = ()):
         self.Exe, self.Class, self.TitleHash, self.Display = Exe, Class, TitleHash, Display
         self.Desktop, self.WorkLeft, self.WorkTop, self.ShowCmd = Desktop, WorkLeft, WorkTop, ShowCmd
         self.Left, self.Top, self.Right, self.Bottom = Left, Top, Right, Bottom
         self.Order = Order
+        self.App = App
         self.Setup = Setup
 
     def __repr__(self) -> str:
         return "Entry(" + ", ".join(f"{k}={getattr(self, k)!r}" for k in self.__slots__) + ")"
 
     def to_json(self) -> dict:
-        return {k: getattr(self, k) for k in _FIELDS}
+        d = {k: getattr(self, k) for k in _FIELDS}
+        if not self.App:
+            del d["App"]  # (every window but a Store app's: the file as before)
+        return d
 
     @staticmethod
     def from_json(d: dict, setup: tuple = ()) -> "Entry":
@@ -313,6 +320,11 @@ class WindowLayout:
         exe = exe.lower()
         return (exe, cls, title_hash_) if os.path.basename(exe) in SHARED_HOSTS else (exe, cls)
 
+    def app_key_of(self, h: int) -> tuple:
+        """The app key (_app_key) of an open window."""
+        w = self._win
+        return self._app_key(self._exe_of(h), w.get_class(h), title_hash(w.get_title(h)))
+
     def assign(self, windows: list[int]) -> list[tuple[int, Entry]]:
         """Matches newly seen windows to free entries of the same program and class by count, never
         by title: the program's first window (in the order they first appeared, order_of) takes the
@@ -332,7 +344,7 @@ class WindowLayout:
         for h in windows:
             if h in self._bound:
                 continue
-            key = self._app_key(self._exe_of(h), w.get_class(h), title_hash(w.get_title(h)))
+            key = self.app_key_of(h)
             if key in free:
                 new.setdefault(key, []).append(h)
         result = []
@@ -358,10 +370,14 @@ class WindowLayout:
             return None
         r = wp.rcNormalPosition
         title = w.get_title(p.window)
-        return Entry(Exe=self._exe_of(p.window), Class=w.get_class(p.window),
+        exe = self._exe_of(p.window)
+        # (a Store app's window: its app id, so Edit can name the app; read on Save only)
+        app = w.window_app_id(p.window) if os.path.basename(exe).lower() in SHARED_HOSTS else ""
+        return Entry(Exe=exe, Class=w.get_class(p.window),
                      TitleHash=title_hash(title), Display=p.display, Setup=self._setup,
                      Desktop=p.desktop, WorkLeft=work[0], WorkTop=work[1], ShowCmd=wp.showCmd,
-                     Left=r.left, Top=r.top, Right=r.right, Bottom=r.bottom, Order=order_of(p.window, w))
+                     Left=r.left, Top=r.top, Right=r.right, Bottom=r.bottom, Order=order_of(p.window, w),
+                     App=app or "")
 
     # ---- saving (manual only)
 
@@ -394,6 +410,45 @@ class WindowLayout:
             return -1  # not written: the last real save stays what Load uses
         self._entries, self._bound, self._showing = entries, bound, new_showing
         return count
+
+    def saved(self) -> tuple[list[Entry], dict[str, int]]:
+        # The display setup in use's saved windows and shown desktops (tray "Edit")
+        setup = self._setup
+        return [e for e in self._entries if e.Setup == setup], dict(self._showing.get(setup, {}))
+
+    def write_edit(self, fields: dict, showing: dict[str, int]) -> int:
+        # Tray "Edit": `fields` = {entry of the setup in use: {field: new value}} and the setup's shown
+        # desktops; written to layout.json, other setups kept. Only once written are the entries
+        # changed, in place (windows bound to them stay bound). 0 = written; -1 not written;
+        # read_problem's codes; CHANGED when an entry is no longer in the save (read again meanwhile)
+        problem = self.read_problem()
+        if problem:
+            return problem
+        setup = self._setup
+        mine = {e for e in self._entries if e.Setup == setup}
+        if any(e not in mine for e in fields):
+            return CHANGED
+        entries = []
+        for e in self._entries:
+            f = fields.get(e)
+            if f:
+                c = Entry(Setup=e.Setup, **{k: getattr(e, k) for k in _FIELDS})
+                for k, v in f.items():
+                    if k in _FIELDS:
+                        setattr(c, k, v)
+                e = c
+            entries.append(e)
+        new_showing = {k: v for k, v in self._showing.items() if k != setup}
+        if showing:
+            new_showing[setup] = dict(showing)
+        if not write_json(self._file, self._data(entries, new_showing)):
+            return -1
+        for e, f in fields.items():
+            for k, v in f.items():
+                if k in _FIELDS:
+                    setattr(e, k, v)
+        self._showing = new_showing
+        return 0
 
     def clear(self) -> None:
         """Forgets every saved window and shown desktop (tray "Clear Desktops"). If the file can't be

@@ -2,6 +2,8 @@
 data folder and the real registry value are never touched."""
 from __future__ import annotations
 
+import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
+
 import json
 import os
 import shutil

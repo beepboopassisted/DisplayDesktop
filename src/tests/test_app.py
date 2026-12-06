@@ -1,6 +1,8 @@
 """app.py: the background-thread error hook (nothing is started)."""
 from __future__ import annotations
 
+import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
+
 import threading
 import unittest
 from types import SimpleNamespace

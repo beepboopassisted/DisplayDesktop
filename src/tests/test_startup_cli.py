@@ -3,6 +3,8 @@ the Startup folder and throw-away keys in place of the Run and StartupApproved k
 startup entries are never touched and nothing is left to run at sign-in."""
 from __future__ import annotations
 
+import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
+
 import io
 import os
 import shutil
@@ -1140,10 +1142,14 @@ class StartupShortcut(unittest.TestCase):
 
     def test_settings_warns_when_it_can_t_be_changed(self):
         from src import settings_window as SW
+        from types import SimpleNamespace
         with mock.patch.object(startup, "set_enabled", side_effect=OSError("denied")), \
                 mock.patch.object(startup, "is_enabled", return_value=False), \
                 mock.patch.object(SW.G, "message_box") as box:
-            self.assertFalse(SW.SettingsWindow._set_startup(True))
+            changed = []
+            dlg = SimpleNamespace(_controls={}, _auto_restore_changed=lambda: changed.append(1))
+            self.assertFalse(SW.SettingsWindow._set_startup(dlg, True))
+        self.assertEqual(changed, [1], "Auto-Restore Applications On Start follows it")
         box.assert_called_once()
         self.assertEqual(box.call_args[0][0], SW.L.t("msg.startupFail"))
 

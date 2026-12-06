@@ -1,6 +1,8 @@
 """Recovery's report (recovery.py): every data file with what is wrong with it, in words."""
 from __future__ import annotations
 
+import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
+
 import json
 import os
 import shutil
