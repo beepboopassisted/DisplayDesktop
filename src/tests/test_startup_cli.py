@@ -47,9 +47,8 @@ def no_path_search(test: unittest.TestCase):
 
 class Commands(unittest.TestCase):
     def test_normalize(self):
-        for raw, want in [("start", "start"), ("Stop", "stop"), ("EnableStartup", "enablestartup"),
-                          ("enable-startup", "enablestartup"), ("--status", "status"),
-                          ("disable_startup", "disablestartup")]:
+        for raw, want in [("start", "start"), ("Stop", "stop"), ("--Recovery", "recovery"),
+                          ("re-start", "restart"), ("re_start", "restart")]:
             self.assertEqual(cli.normalize(raw), want)
 
     def test_unknown_command(self):
@@ -57,7 +56,19 @@ class Commands(unittest.TestCase):
         with redirect_stdout(out):
             self.assertEqual(cli.run("bogus"), 2)
         self.assertIn("Unknown command: bogus", out.getvalue())
-        self.assertIn("enable-startup", out.getvalue())
+        self.assertIn("recovery", out.getvalue())
+
+    def test_status_and_the_startup_commands_are_gone(self):
+        # (removed in 1.2.2: Start With Windows is Settings' own; nothing to report)
+        for command in ("status", "enable-startup", "disable-startup"):
+            with mock.patch.object(startup, "set_enabled") as set_:
+                code, out = self.run_cli(command)
+            self.assertEqual(code, 2, command)
+            self.assertIn(f"Unknown command: {command}", out)
+            self.assertNotIn("startup", out.split("\n\n", 1)[1], "the help names none of them")
+            set_.assert_not_called()
+        self.assertFalse(any(hasattr(cli, n) for n in ("status", "enable_startup", "disable_startup")))
+        self.assertFalse(any(hasattr(startup, n) for n in ("command_line", "link")), "only status used them")
 
     def run_cli(self, command: str) -> tuple[int, str]:
         out = io.StringIO()
@@ -214,48 +225,23 @@ class Commands(unittest.TestCase):
             self.assertEqual(cli.run("restart"), 1, "a failed stop does not start a second copy")
         start.assert_not_called()
 
-    def test_enable_and_disable_startup(self):
-        want = (startup.LAUNCHER, "")
-        with mock.patch.object(startup, "can_manage", return_value=True), \
-                mock.patch.object(startup, "target", return_value=want), \
-                mock.patch.object(startup, "set_enabled", return_value=True) as set_, \
-                mock.patch.object(startup, "state", return_value="on"):
-            self.assertEqual(self.run_cli("enable-startup"), (0, f"Start with Windows: on ({startup.LAUNCHER})\n"))
-        set_.assert_called_once_with(True, want)
-        with mock.patch.object(startup, "can_manage", return_value=True), \
-                mock.patch.object(startup, "exists", return_value=True), \
-                mock.patch.object(startup, "set_enabled", return_value=False) as set_:
-            self.assertEqual(self.run_cli("disable-startup")[0], 0)
-        set_.assert_called_once_with(False)
-        with mock.patch.object(startup, "can_manage", return_value=True), \
-                mock.patch.object(startup, "exists", return_value=True), \
-                mock.patch.object(startup, "set_enabled", side_effect=OSError("denied")):
-            self.assertEqual(self.run_cli("disable-startup"), (1, "Could not remove the startup shortcut.\n"))
-        with mock.patch.object(startup, "can_manage", return_value=False), \
-                mock.patch.object(startup, "set_enabled") as set_:
-            self.assertEqual(self.run_cli("enable-startup"), (1, "Not available in test mode.\n"))
-            self.assertEqual(self.run_cli("disable-startup"), (1, "Not available in test mode.\n"))
-        set_.assert_not_called()
-
-    def test_status_and_enable_startup_print_any_path(self):
-        """run.cmd starts Python with -I (PYTHONIOENCODING ignored): a redirected stdout uses the ANSI
-        code page with "surrogateescape" (or "strict"). A path character outside it is replaced, never
-        an error."""
-        odd = os.path.join("C:\\", "Dev\u0100\u4e00", "DisplayDesktop.pyw")
-        for command, errors in (("status", "surrogateescape"), ("enable-startup", "surrogateescape"),
-                                ("status", "strict")):
+    def test_a_start_that_fails_prints_any_path(self):
+        # run.cmd starts Python with -I (PYTHONIOENCODING ignored): a redirected stdout uses the ANSI
+        # code page with "surrogateescape" (or "strict"). A path character outside it is replaced, never
+        # an error (start's failure names the Python it tried)
+        odd = os.path.join("C:\\", "Dev\u0100\u4e00", "pythonw.exe")
+        import subprocess
+        for errors in ("surrogateescape", "strict"):
             raw = io.BytesIO()
             out = io.TextIOWrapper(raw, encoding="cp1252", errors=errors, write_through=True)
-            with mock.patch.object(startup, "LAUNCHER", odd), mock.patch.object(sys, "stdout", out), \
-                    mock.patch.object(startup, "can_manage", return_value=True), \
-                    mock.patch.object(startup, "windowless", return_value=True), \
-                    mock.patch.object(startup, "set_enabled", return_value=True), \
-                    mock.patch.object(startup, "state", return_value="on"):
-                code = cli.run(command)
-            self.assertEqual(code, 0, command)
-            self.assertIn(b"Dev??", raw.getvalue(), command)
+            with mock.patch.object(startup, "app_command", return_value=[odd]), mock.patch.object(sys, "stdout", out), \
+                    mock.patch.object(cli, "is_running", return_value=False), \
+                    mock.patch.object(subprocess, "Popen", side_effect=OSError("not there")):
+                code = cli.run("start")
+            self.assertEqual(code, 1, errors)
+            self.assertIn(b"Could not start C:\\Dev??", raw.getvalue(), errors)
 
-    def test_status_redirected_to_a_file_prints_any_path(self):
+    def test_a_start_redirected_to_a_file_prints_any_path(self):
         """The real thing: `python -I -S -B` with stdout in a file (Windows: ANSI code page,
         surrogateescape). What it reads back depends on that code page (a letter it has is kept)."""
         import codecs
@@ -271,19 +257,20 @@ class Commands(unittest.TestCase):
         code = ("import sys\n"
                 f"sys.path.insert(0, {startup.REPO_DIR!r})\n"
                 "from src import cli, startup\n"
-                "startup.LAUNCHER = 'C:\\\\Dev\\u0100\\u4e00\\\\DisplayDesktop.pyw'\n"
-                "sys.exit(cli.run('status'))\n")
+                "startup.app_command = lambda: ['C:\\\\Dev\\u0100\\u4e00\\\\pythonw.exe']\n"
+                "cli.is_running = lambda: False\n"
+                "sys.exit(cli.run('start'))\n")
         with open(out_file, "wb") as f:
             done = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", code], stdout=f, stderr=subprocess.PIPE,
                                   stdin=subprocess.DEVNULL, timeout=60, creationflags=0x08000000)
         self.assertEqual(done.stderr.decode("ascii", "replace").strip().splitlines()[-1:], [])
-        self.assertEqual(done.returncode, 0)
+        self.assertEqual(done.returncode, 1, "(that Python isn't there: the start fails, naming it)")
         with open(out_file, "rb") as f:
             self.assertIn(want, f.read())
 
     def run_cmd_with(self, python_cmd: str, repo: str = "", env: dict | None = None, py_exit: int = 0,
-                     args: tuple[str, ...] = ("status",)) -> str:
-        """Runs run.cmd `args` (default status) with only a stand-in python.cmd and py.cmd on PATH;
+                     args: tuple[str, ...] = ("stop",)) -> str:
+        """Runs run.cmd `args` (default stop; only the stand-ins run) with only a stand-in python.cmd and py.cmd on PATH;
         returns the last call they logged. `repo`: a folder (made under a temp folder) to run a copy of
         run.cmd from; `env`: more environment variables; `py_exit`: py.cmd's exit code."""
         import subprocess
@@ -312,23 +299,23 @@ class Commands(unittest.TestCase):
         broken = '@>>"%~dp0log.txt" echo python %*\n@if "%~3"=="-c" exit /b 1\n@exit /b 4\n'
         for value in ("0", "7"):
             self.assertEqual(self.run_cmd_with(broken, env={"ERRORLEVEL": value}, py_exit=3),
-                             f'py -3 {flags} "{startup.LAUNCHER}" status  (3)', value)
+                             f'py -3 {flags} "{startup.LAUNCHER}" stop  (3)', value)
         new = '@>>"%~dp0log.txt" echo python %*\n@if "%~3"=="-c" exit /b 0\n@exit /b 4\n'
         self.assertEqual(self.run_cmd_with(new, env={"ERRORLEVEL": "0"}),
-                         f'python {flags} "{startup.LAUNCHER}" status  (4)')
+                         f'python {flags} "{startup.LAUNCHER}" stop  (4)')
 
     def test_run_cmd_falls_back_to_py_when_python_lacks_the_flags(self):
         flags = " ".join(startup.FLAGS)
         old = '@>>"%~dp0log.txt" echo python %*\n@if "%~1"=="-I" exit /b 2\n@exit /b 0\n'  # (no -I: an old Python)
-        self.assertEqual(self.run_cmd_with(old), f'py -3 {flags} "{startup.LAUNCHER}" status  (0)')
+        self.assertEqual(self.run_cmd_with(old), f'py -3 {flags} "{startup.LAUNCHER}" stop  (0)')
         new = '@>>"%~dp0log.txt" echo python %*\n@exit /b 0\n'
-        self.assertEqual(self.run_cmd_with(new), f'python {flags} "{startup.LAUNCHER}" status  (0)')
+        self.assertEqual(self.run_cmd_with(new), f'python {flags} "{startup.LAUNCHER}" stop  (0)')
 
     def test_run_cmd_falls_back_to_py_for_a_python_older_than_3_10(self):
         """Python 3.4-3.9 knows -I -S: the probe asks for the version (its code answers 1: too old)."""
         flags = " ".join(startup.FLAGS)
         old = '@>>"%~dp0log.txt" echo python %*\n@if "%~3"=="-c" if not "%~4"=="" exit /b 1\n@exit /b 0\n'
-        self.assertEqual(self.run_cmd_with(old), f'py -3 {flags} "{startup.LAUNCHER}" status  (0)')
+        self.assertEqual(self.run_cmd_with(old), f'py -3 {flags} "{startup.LAUNCHER}" stop  (0)')
         import subprocess
         with open(os.path.join(startup.REPO_DIR, "run.cmd"), encoding="ascii") as f:
             probe = next(line for line in f if line.startswith("call python "))
@@ -345,14 +332,14 @@ class Commands(unittest.TestCase):
         """A broken python.exe ends with a negative NTSTATUS (e.g. 0xC0000135, a DLL not found)."""
         flags = " ".join(startup.FLAGS)
         broken = '@>>"%~dp0log.txt" echo python %*\n@if "%~3"=="-c" exit /b -1073741515\n@exit /b 0\n'
-        self.assertEqual(self.run_cmd_with(broken), f'py -3 {flags} "{startup.LAUNCHER}" status  (0)')
+        self.assertEqual(self.run_cmd_with(broken), f'py -3 {flags} "{startup.LAUNCHER}" stop  (0)')
 
     def test_run_cmd_passes_arguments_with_parentheses(self):
         """A closing parenthesis in the arguments ends no if/else block: both Pythons get them as given."""
         flags = " ".join(startup.FLAGS)
         new = '@>>"%~dp0log.txt" echo python %*\n@exit /b 0\n'
         old = '@>>"%~dp0log.txt" echo python %*\n@if "%~3"=="-c" exit /b 1\n@exit /b 0\n'
-        for args in (("status", "a)b"), ("status", ")"), ("status", "(x)")):
+        for args in (("stop", "a)b"), ("stop", ")"), ("stop", "(x)")):
             self.assertEqual(self.run_cmd_with(new, args=args),
                              f'python {flags} "{startup.LAUNCHER}" {" ".join(args)}  (0)', args)
             self.assertEqual(self.run_cmd_with(old, args=args),
@@ -367,23 +354,18 @@ class Commands(unittest.TestCase):
             self.skipTest("the OEM code page has none of the letters tried")
         got = self.run_cmd_with(new, name)
         self.assertTrue(got.startswith("python " + flags + ' "') and
-                        got.endswith(os.path.join(name, "DisplayDesktop.pyw") + '" status  (0)'), got)
-
-    def test_status_runs(self):
-        out = io.StringIO()
-        with redirect_stdout(out):
-            self.assertEqual(cli.run("status"), 0)
-        self.assertIn("Start with Windows:", out.getvalue())
+                        got.endswith(os.path.join(name, "DisplayDesktop.pyw") + '" stop  (0)'), got)
 
     def test_commands_load_neither_the_gui_nor_paths(self):
-        """A command (here `status`) loads neither the GUI layer nor paths (with json and re) nor
+        """A command (here `stop`, with nothing running) loads neither the GUI layer nor paths (with json and re) nor
         threading: it starts faster. The app run imports them itself (app.main)."""
         import subprocess
         code = ("import io, sys\n"
                 "from contextlib import redirect_stdout\n"
                 "from src import app, cli\n"
+                "cli.is_running = lambda: False\n"
                 "with redirect_stdout(io.StringIO()):\n"
-                "    cli.run('status')\n"
+                "    cli.run('stop')\n"
                 "print(sorted(m for m in ('src.gui', 'src.strings', 'src.paths', 'threading') if m in sys.modules))\n")
         out = subprocess.run([sys.executable, "-B", "-c", code], cwd=startup.REPO_DIR, capture_output=True,
                              text=True, timeout=60, creationflags=0x08000000)  # CREATE_NO_WINDOW
@@ -436,23 +418,10 @@ class Paths(unittest.TestCase):
         with no_path_search(self), mock.patch.dict(os.environ, {"PATH": here}):
             self.assertEqual(startup.pythonw_command(), own)
             exe = f'"{own}"' if " " in own else own
-            self.assertEqual(startup.command_line(), f'{exe} -I -S -B "{startup.LAUNCHER}"')
             with mock.patch.object(startup, "pyw_program", return_value=""):
                 self.assertEqual(startup.target(), (own, f'-I -S -B "{startup.LAUNCHER}"'),
                                  "the Startup shortcut's fallback target")
             self.assertEqual(startup.app_command(), [own, "-I", "-S", "-B", startup.LAUNCHER])
-
-    def test_status_prints_the_full_path(self):
-        here = os.path.dirname(os.path.abspath(sys.executable))
-        own = os.path.join(here, "pythonw.exe")
-        if not os.path.isfile(own):
-            self.skipTest("this Python has no pythonw.exe")
-        out = io.StringIO()
-        with no_path_search(self), \
-                mock.patch.object(cli, "is_running", return_value=False), redirect_stdout(out):
-            self.assertEqual(cli.run("status"), 0)
-        exe = f'"{own}"' if " " in own else own
-        self.assertIn(f'App command: {exe} -I -S -B "{startup.LAUNCHER}"\n', out.getvalue())
 
     def test_a_drive_relative_folder_is_not_path(self):
         r"""`\Python310` is relative to the current drive (isabs is True for it before Python 3.13)."""
@@ -616,13 +585,6 @@ class Paths(unittest.TestCase):
                 mock.patch.object(startup, "_is_file", side_effect=lambda p: p.startswith(("\\\\", local))):
             self.assertEqual(os.path.normcase(startup.on_path("tool", [r"\\server\share", local]) or ""),
                              os.path.normcase(os.path.join(local, "tool.exe")))
-
-    def test_paths_with_spaces_are_quoted(self):
-        with mock.patch.object(startup, "pythonw_command", return_value=r"C:\Program Files\Py\pythonw.exe"), \
-                mock.patch.object(startup, "LAUNCHER", r"C:\My Apps\DisplayDesktop.pyw"):
-            self.assertEqual(startup.command_line(),
-                             r'"C:\Program Files\Py\pythonw.exe" -I -S -B "C:\My Apps\DisplayDesktop.pyw"')
-
 
 class Shortcut(unittest.TestCase):
     def test_location_and_icon(self):
@@ -1110,35 +1072,6 @@ class StartupShortcut(unittest.TestCase):
         with mock.patch.dict(os.environ, {"DISPLAYDESKTOP_DATA": "x"}):
             self.assertTrue(startup.set_enabled(False))
         self.assertTrue(os.path.isfile(self.lnk))
-
-    def test_status_and_the_commands_show_the_shortcut(self):
-        exe, args = startup.target()
-        opens = f"{exe} {args}" if args else exe
-
-        def run(command):
-            out = io.StringIO()
-            with mock.patch.object(cli, "is_running", return_value=False), redirect_stdout(out):
-                return cli.run(command), out.getvalue()
-        code, out = run("status")
-        self.assertIn("Start with Windows: off\n", out)
-        self.assertNotIn("Startup shortcut", out)
-        self.assertEqual(run("enable-startup"), (0, f"Start with Windows: on ({opens})\n"))
-        code, out = run("status")
-        self.assertIn(f"Start with Windows: on\nStartup shortcut: {opens}\n", out)
-        self.mark(TEST_APPROVED_FOLDER, 1)
-        self.assertIn("Start with Windows: off (turned off in Settings > Apps > Startup)\n", run("status")[1])
-        self.assertEqual(run("disable-startup"), (0, "Start with Windows: off\n"))
-        self.assertEqual(run("disable-startup"), (0, "Start with Windows was already off.\n"))
-        self.set_run()
-        self.assertIn("An older startup entry (Run value) is there", run("status")[1])
-        self.assertEqual(run("disable-startup"), (0, "Start with Windows: off\n"))
-        self.assertIsNone(self.run_value())
-        with mock.patch.object(shortcut, "write_link", side_effect=OSError("denied")):
-            self.assertEqual(run("enable-startup"), (1, "Could not add the startup shortcut.\n"))
-        with mock.patch.object(startup, "pyw_program", return_value=""), \
-                mock.patch.object(startup, "windowless", return_value=False):
-            self.assertEqual(run("enable-startup")[0], 1)
-        self.assertFalse(os.path.exists(self.lnk))
 
     def test_settings_warns_when_it_can_t_be_changed(self):
         from src import settings_window as SW

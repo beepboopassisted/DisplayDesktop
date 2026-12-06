@@ -9,7 +9,7 @@ On = the shortcut exists and the Startup apps page has not turned it off (Startu
 "DisplayDesktop.lnk": an odd first byte = off). A shortcut differing only in the letter case of its
 paths is current; any other is outdated and rewritten at launch while on. Older versions used the HKCU
 Run value "DisplayDesktop": refresh() moves it to the shortcut (an entry turned off stays off) and
-deletes it. The Settings item and `run.cmd enable-startup` / `disable-startup` all use this module.
+deletes it. The Settings item uses this module.
 A copy in test mode (DISPLAYDESKTOP_DATA set) never touches the shortcut or the registry.
 """
 from __future__ import annotations
@@ -152,16 +152,8 @@ def launcher_args() -> str:
     return f'{" ".join(FLAGS)} "{LAUNCHER}"'
 
 
-def command_line() -> str:
-    """app_command() as one command line (what `run start` runs; `run status` prints it)."""
-    exe = pythonw_command()
-    if " " in exe:
-        exe = f'"{exe}"'
-    return f"{exe} {launcher_args()}"
-
-
 def can_manage() -> bool:
-    from .paths import is_test_mode  # (here: `run status` never loads paths, json and re)
+    from .paths import is_test_mode  # (here: a command (cli) never loads paths, json and re)
     return not is_test_mode()
 
 
@@ -217,15 +209,6 @@ def exists() -> bool:
         return os.path.isfile(path())
     except OSError:
         return False
-
-
-def link() -> dict[str, str] | None:
-    """What the Startup shortcut holds (shortcut.read_link), None when there is none or it can't be read."""
-    from . import shortcut
-    try:
-        return shortcut.read_link(path())
-    except OSError:
-        return None
 
 
 def _value(key: str, name: str):

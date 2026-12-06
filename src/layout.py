@@ -180,6 +180,9 @@ class WindowLayout:
         # setup -> ({display name: its work area (l, t, r, b) when saved}, the main display's work-area
         # top-left then): Edit draws a saved layout whose displays aren't attached ("Work", "Shift")
         self._works: dict[tuple, tuple[dict[str, tuple], tuple[int, int]]] = {}
+        # display setups Clear Desktops emptied whose file write is still owed (clear): a read meanwhile
+        # (the file was held or offline) gets them dropped again; emptied once written
+        self._cleared: set[tuple] = set()
         self._setup: tuple = ()  # the display setup attached now (use_setup)
         self._names: dict[str, str] = {}  # device -> display name, in that setup
         self._bound: dict[int, Entry] = {}  # live window -> its entry (of the setup in use)
@@ -255,6 +258,8 @@ class WindowLayout:
                     if rects:
                         works[setup] = (rects, shift)
             self._entries, self._showing, self._works = [e for e, _ in pairs], showing, works
+            if self._cleared:
+                self._drop_cleared()  # (a Clear not written yet: what it emptied stays empty)
             self._unread = False
             self._held_since = None
             self._loaded(data, pairs)
@@ -425,6 +430,8 @@ class WindowLayout:
         if not write_json(self._file, self._data(entries, new_showing, new_works)):
             return -1  # not written: the last real save stays what Load uses
         self._entries, self._bound, self._showing, self._works = entries, bound, new_showing, new_works
+        self._cleared.clear()  # (an owed Clear is in this write too)
+        self._dirty = False
         return count
 
     def saved(self, setup: tuple | None = None) -> tuple[list[Entry], dict[str, int]]:
@@ -487,17 +494,32 @@ class WindowLayout:
             self._entries = [e for e in self._entries if e not in removed]
             self._bound = {h: e for h, e in self._bound.items() if e not in removed}
         self._showing = new_showing
+        self._cleared.clear()  # (an owed Clear is in this write too)
+        self._dirty = False
         return 0
 
-    def clear(self) -> None:
-        """Forgets every saved window and shown desktop (tray "Clear Desktops"). If the file can't be
-        written now, it is written by a later sync (flush): the cleared save must not come back."""
-        self._entries.clear()
-        self._showing.clear()
-        self._works.clear()
+    def clear(self, every_setup: bool = False) -> None:
+        # Tray "Clear Desktops": forgets the saved windows and shown desktops of the display setup in use
+        # only (the displays attached now); every other setup's save is kept. `every_setup` (Clear All):
+        # every setup's (the file is replaced, read or not). A file not read yet (held,
+        # offline) is never written over (it holds the other setups' saves): it is read first, and what
+        # this Clear emptied is dropped from what it holds. Not written now: a later sync writes it
+        # (flush): the cleared save must not come back.
+        if every_setup:
+            self._entries, self._showing, self._works = [], {}, {}
+            self._cleared.clear()
+            self._unread = False  # (everything goes: whatever the file holds is replaced)
+        else:
+            self._cleared.add(self._setup)
+            self._drop_cleared()
         self._bound.clear()
-        self._unread = False  # (cleared: whatever the file held is replaced, read or not)
         self._dirty = not self._write()
+
+    def _drop_cleared(self) -> None:
+        cleared = self._cleared
+        self._entries = [e for e in self._entries if e.Setup not in cleared]
+        self._showing = {k: v for k, v in self._showing.items() if k not in cleared}
+        self._works = {k: v for k, v in self._works.items() if k not in cleared}
 
     def flush(self) -> None:
         """A Clear whose write failed is written again (every sync) until it is; a file that could
@@ -505,8 +527,7 @@ class WindowLayout:
         if getattr(self, "_dirty", False):
             if not paths.write_due(self._file):
                 return  # (held by another program a moment ago: tried again in READ_RETRY_S)
-            self._unread = False  # (a Clear replaces whatever the file held)
-            self._dirty = not self._write()
+            self._dirty = not self._write()  # (_write reads a file not read yet first)
         elif self._unread:
             self.retry_read(throttled=True)
 
@@ -539,7 +560,10 @@ class WindowLayout:
     def _write(self) -> bool:
         if self._unread and not self.retry_read(throttled=True):
             return False  # never written over a file not read yet: it would erase what it holds
-        return write_json(self._file, self._data())
+        if not write_json(self._file, self._data()):
+            return False
+        self._cleared.clear()  # (written: a later read is the truth again)
+        return True
 
     def _data(self, entries: list[Entry] | None = None, showing: dict | None = None, works: dict | None = None) -> dict:
         """layout.json: {"Setups": [{"Displays": [...], "Windows": [...], "Showing": {...}, "Work": {...},

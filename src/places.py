@@ -402,6 +402,20 @@ class WindowPlaces(WindowLayout):
         late, self.late_read = self.late_read, False
         return late
 
+    def forget_other_setups(self) -> None:
+        # Clear All: only the setup in use's places and desktop counts are kept (recorded anew by the
+        # next record); other display setups' places, counts and the display-return places go
+        setup = self._setup
+        self._entries = [e for e in self._entries if e.Setup == setup]
+        self._counts = {k: v for k, v in self._counts.items() if k == setup}
+        self._last_entries = []
+        kept = {id(e) for e in self._entries}
+        self._ids = {i: v for i, v in self._ids.items() if i in kept}
+        self._cmds = {i: v for i, v in self._cmds.items() if i in kept}
+        self._closed = {i: t for i, t in self._closed.items() if i in kept}
+        self._pending &= kept
+        self.write_next()
+
     def write_next(self) -> None:
         """The next record is written even if nothing changed (a new folder, the last snapshot)."""
         self._last_payload = None

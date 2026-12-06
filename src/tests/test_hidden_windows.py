@@ -791,6 +791,78 @@ class SixthReview(Base):
             self.assertEqual(all_windows(json.load(fh)), [], "written by the next sync: the save never comes back")
 
 
+class ClearOnlyTheAttachedDisplays(Base):
+    # Clear Desktops forgets the saved layout of the displays attached now only: every other display
+    # setup's save stays, also when layout.json can't be read at the moment of the Clear
+
+    def two_saves(self):
+        # a save with both displays, then one with display A alone (the one attached when clearing)
+        self.win.add("A")
+        self.win.add("B", 1)
+        m = self.manager()
+        m.sync()
+        self.assertEqual(m.save_desktops(), 2)
+        self.win.screen_list.pop(1)
+        m.sync()
+        self.win.advance(3000)
+        m.sync()
+        self.assertEqual(m.save_desktops(), 2)
+        return m
+
+    def setups(self) -> dict:
+        with open(self.layout_file, encoding="utf-8") as fh:
+            return {tuple(s["Displays"]): s for s in json.load(fh)["Setups"]}
+
+    def test_only_the_attached_displays_save_goes(self):
+        m = self.two_saves()
+        m.clear_desktops()
+        self.assertEqual(list(self.setups()), [("MON-A", "MON-B")], "display A alone: gone; A + B: kept")
+        self.assertEqual(len(self.setups()[("MON-A", "MON-B")]["Windows"]), 2)
+        self.assertEqual(m.saved_setups(), [("MON-A",), ("MON-A", "MON-B")])
+
+    def test_clear_all_forgets_every_set_of_displays(self):
+        m = self.two_saves()
+        m.clear_desktops(every_setup=True)
+        with open(self.layout_file, encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["Setups"], [], "every save gone")
+        with open(os.path.join(self.dir, PLACES_FILE), encoding="utf-8") as fh:
+            places = json.load(fh)
+        self.assertEqual([s["Displays"] for s in places["Setups"]], [["MON-A"]],
+                         "only the displays attached now are recorded (anew): A + B's places and desktops gone")
+        with open(os.path.join(self.dir, "display.desktop.showing.json"), encoding="utf-8") as fh:
+            self.assertEqual([s["Displays"] for s in json.load(fh)["Setups"]], [["MON-A"]])
+        self.assertEqual(m.saved_setups(), [("MON-A",)])
+        self.assertEqual(m._places._last_entries, [], "nothing waits for displays to return")
+
+    def test_clear_current_displays_keeps_the_others_places(self):
+        m = self.two_saves()
+        m.clear_desktops()
+        with open(os.path.join(self.dir, PLACES_FILE), encoding="utf-8") as fh:
+            self.assertEqual(sorted(s["Displays"] for s in json.load(fh)["Setups"]), [["MON-A"], ["MON-A", "MON-B"]])
+
+    def test_a_file_not_readable_at_the_clear_keeps_the_other_saves(self):
+        m = self.two_saves()
+        m._layout._unread = True  # (held by another program right now)
+        with unittest.mock.patch.object(m._layout, "_load_file"):
+            m.clear_desktops()  # (can't read it: nothing written over it)
+        self.assertEqual(len(self.setups()), 2, "not written over while unread")
+        m._layout._unread = True
+        with unittest.mock.patch.object(paths, "retry_due", return_value=True), \
+                unittest.mock.patch.object(paths, "write_due", return_value=True):
+            m._layout.flush()  # (the next due retry reads it: only A alone's save is dropped from what it holds)
+        self.assertEqual(list(self.setups()), [("MON-A", "MON-B")])
+        self.assertFalse(m._layout._cleared, "written: nothing owed")
+
+    def test_a_save_after_a_clear_not_written_yet_is_not_dropped_by_a_later_read(self):
+        m = self.two_saves()
+        with unittest.mock.patch("src.layout.write_json", return_value=False):
+            m.clear_desktops()
+        self.assertEqual(m.save_desktops(), 2, "saved again for display A")
+        m._layout._load_file()
+        self.assertEqual(sorted(self.setups()), [("MON-A",), ("MON-A", "MON-B")])
+        self.assertEqual(len(m._layout.saved()[0]), 2, "read back: the new save is there")
+
+
 class UnreadableAtStart(Base):
     """A data file there but not readable for a moment (held at sign-in) is never written over."""
 

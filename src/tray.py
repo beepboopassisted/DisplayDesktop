@@ -28,7 +28,8 @@ from .testing import window_api
 # The Overview, Settings and the dialogs are imported on first use (their code and memory only once
 # opened): `_ui(name)` imports, `_loaded(name)` never does (None: never opened, so nothing to close)
 _UI = {"Overview": "overview", "SettingsWindow": "settings_window", "RestoreWindow": "restore_window",
-       "RecoveryWindow": "restore_window", "KeyWindow": "restore_window", "LayoutEditor": "layout_editor"}
+       "RecoveryWindow": "restore_window", "KeyWindow": "restore_window", "LayoutEditor": "layout_editor",
+       "ask_clear": "restore_window"}
 
 
 def _ui(name: str):
@@ -829,9 +830,13 @@ class TrayApp(G.Window):
                     console.log(f"Saved desktops ({count} windows).")
                     self.balloon(L.f("msg.saved", count))
         elif cmd == ID_CLEAR:
-            if self._confirm("msg.clearConfirm"):  # can't be undone: the saved layout is erased
-                self.mgr.clear_desktops()
-                console.log("Cleared desktops: one desktop per monitor, saved layout deleted.")
+            # (can't be undone: asks which, Cancel by default; over Recovery when its button asked)
+            owner = getattr(_loaded("RecoveryWindow"), "current", None)
+            choice = _ui("ask_clear")(owner.hwnd if owner is not None and owner.hwnd else 0)
+            if choice and not self.exiting:
+                self.mgr.clear_desktops(every_setup=choice == "all")
+                console.log("Cleared desktops: one desktop per monitor, saved layout deleted "
+                            + ("for every set of displays." if choice == "all" else "for the displays attached now."))
         elif cmd == ID_SETTINGS:
             _ui("SettingsWindow").show(self._icon, on_recovery=lambda: self.open_recovery(forced=True, can_quit=False),
                                        on_folder=self.folder_changed,

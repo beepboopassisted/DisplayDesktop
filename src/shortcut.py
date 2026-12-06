@@ -14,7 +14,7 @@ Nothing is hard-coded: the Start menu folder comes from Windows, the rest from t
 A copy in test mode (DISPLAYDESKTOP_DATA set) never creates or deletes it.
 
 The same functions write the Startup-folder shortcut of Start With Windows (startup.py passes its own
-`lnk` path and target). settings is imported where it is used: `run status` reads the Startup
+`lnk` path and target). settings is imported where it is used: a command reads the Startup
 shortcut and must not load paths.
 """
 from __future__ import annotations

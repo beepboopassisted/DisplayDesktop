@@ -1,7 +1,7 @@
 @echo off
 rem Runs DisplayDesktop from this folder with the Python on PATH (py launcher if "python" does not run:
 rem not found, or only Windows' Store alias, which runs no Python).
-rem Usage: run [start, stop, restart, status, recovery, enable-startup or disable-startup]   (default: start)
+rem Usage: run [start, stop, restart or recovery]   (default: start)
 setlocal
 rem (an ERRORLEVEL variable in the environment would hide the real exit codes from %errorlevel%)
 set "ERRORLEVEL="

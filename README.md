@@ -1,4 +1,4 @@
-# DisplayDesktop 1.2.1
+# DisplayDesktop 1.2.2
 
 **Give every screen its own desktops.** Per-monitor virtual desktops for Windows: flip through virtual desktops on the monitor you're working on while your other screens keep showing exactly what they were. Made for multi-monitor setups.
 
@@ -8,7 +8,7 @@
 
 ## Features
 
-**No installer, just [download](../../releases/download/1.2.1/DisplayDesktop-1.2.1.zip) and `run`. No dependencies except Python.**
+**No installer, just [download](../../releases/download/1.2.2/DisplayDesktop-1.2.2.zip) and `run`. No dependencies except Python.**
 
 - **Per-Screen Desktops** - Each monitor has its own desktops. Switching changes only the screen under your mouse.
 - **Desktops On Demand** - The Overview shows every desktop on every monitor, with previews. Add and delete desktops in the Overview. Drag windows or desktops to rearrange them.
@@ -37,9 +37,7 @@ DisplayDesktop starts in the system tray (two blue screens icon): click it for t
 | `run` | Start DisplayDesktop |
 | `run stop` | Exit (every hidden window comes back) |
 | `run restart` | Restart |
-| `run status` | Show whether it is running and how it is set up |
-| `run recovery` | Opens Recovery: shows what is wrong with each settings file. Restore hidden windows, clear desktops, recreate the settings files, or quit |
-| `run enable-startup` / `run disable-startup` | Start automatically when you sign in, or stop doing so |
+| `run recovery` | Open Recovery: fix settings files, restore hidden windows |
 
 ## Keyboard shortcuts
 
@@ -66,7 +64,7 @@ DisplayDesktop starts in the system tray (two blue screens icon): click it for t
         - **Remember Key** - Remembers the key on this PC. Off: you're asked at every start.
         - **Machine-code Scan** (Faster & Experimental) - Lists windows with less CPU. Off by default.
         - **Show Console** - Shows a log of what DisplayDesktop does.
-        - **Recovery** - Shows what is wrong with each settings file. Restore hidden windows, clear desktops (one desktop per monitor; deletes the save), recreate the settings files, or quit.
+        - **Recovery** - Shows what is wrong with each settings file. Restore hidden windows, clear desktops (one desktop per monitor; deletes the saved layout of the displays attached now, or with **Clear All** of every set of displays), recreate the settings files, or quit.
     - **Check For Updates** - Checks GitHub for a newer version. **Update Now** downloads it, replaces this copy and restarts DisplayDesktop.
 - **Exit** - Quits. Everything comes back at the next start.
 

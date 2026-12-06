@@ -78,6 +78,12 @@ class LastShown:
         self._showing[display] = desktop
         self._write()
 
+    def forget_other_setups(self) -> None:
+        # Clear All: only the setup in use's shown desktops are kept (the file is replaced, read or not)
+        self._all = {self._setup: self._showing}
+        self._unread = False
+        self._write()
+
     def _write(self) -> None:
         if self._unread:
             if paths.retry_due(self._file):

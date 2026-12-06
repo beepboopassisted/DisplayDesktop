@@ -118,6 +118,8 @@ _TEXT = {
     "restore.none": "No hidden windows found.",
     "restore.ok": "OK",
     "restore.cancel": "Cancel",
+    "clear.current": "Clear Current Displays",
+    "clear.all": "Clear All",
     "problem.unreachable": "The settings folder can't be found:\n{0}\n\nThe default folder is used for now. "
                            "Windows hidden before may still be hidden.",
     "problem.saveFailed": "DisplayDesktop can't save to its settings folder:\n{0}\n\n"
@@ -159,7 +161,7 @@ _TEXT = {
                           "back to desktop 1.",
     "msg.recreateConfirm": "Recreate settings files?\n\nEach file is written again. Files that can't be read start "
                            "fresh. Can't be undone.",
-    "msg.clearConfirm": "Clear desktops?\n\nMerges all desktops and deletes your save. Can't be undone.",
+    "msg.clearConfirm": "Clear desktops?\n\nEach monitor's desktops are merged into one and the saved layout is deleted.\n\nClear Current Displays: only for the displays attached now; other displays' saved layouts are kept.\n\nClear All: for every set of displays.\n\nThis can't be undone.",
     "msg.alreadyRunning": "DisplayDesktop is already running.",
     "msg.crash": "DisplayDesktop ran into an unexpected error and will close. All hidden windows have been restored.\n\n{0}",
     "msg.startFailed": "DisplayDesktop could not start.\n\n{0}",

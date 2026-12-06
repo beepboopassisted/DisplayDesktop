@@ -2324,9 +2324,11 @@ class DesktopManager:
 
     # ------------------------------------------------------------ tray actions
 
-    def clear_desktops(self) -> None:
+    def clear_desktops(self, every_setup: bool = False) -> None:
         """Tray "Clear Desktops": shows every window we hid, merges each monitor's desktops into one,
-        and forgets the saved desktops."""
+        and forgets the saved desktops of the displays attached now (other display setups' saves are
+        kept; places and shown desktops are per setup too: this setup's are recorded anew).
+        `every_setup` (Clear All): every display setup's save, places, desktops and shown desktops too."""
         if self._ended:
             return
         children = {c for m, cs in self._floating_hidden.items() if m in self._hidden for c in cs}
@@ -2345,7 +2347,11 @@ class DesktopManager:
             st.current = 0
             st.pending_show = -1
             self._remember_shown(st)
-        self._layout.clear()
+        self._layout.clear(every_setup)
+        if every_setup:
+            self._places.forget_other_setups()
+            self._last_shown.forget_other_setups()
+            self._places_signature = None  # (recorded and written at once)
         self.sync()  # also removes the crash journal
 
     def load_desktops(self) -> int:

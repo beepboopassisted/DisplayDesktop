@@ -359,12 +359,52 @@ class TrayMenu(unittest.TestCase):
             T.TrayApp.run_command(app, T.ID_SAVE)
         self.assertIn("Saved 3 windows", app.balloon.call_args[0][0])
 
-    def test_clear_desktops_asks_first(self):
-        app, box = self.run_with_answer(T.ID_CLEAR, 7)
-        self.assertIn("Clear desktops?", box.call_args[0][0])
+    def test_clear_desktops_asks_which_first(self):
+        from src import restore_window as RW
+        for answer, want in ((None, None), ("current", False), ("all", True)):
+            app = SimpleNamespace(exiting=False, mgr=mock.Mock(), _asking_unreadable=False)
+            with mock.patch.object(RW, "ask_clear", return_value=answer) as ask:
+                T.TrayApp.run_command(app, T.ID_CLEAR)
+            ask.assert_called_once()
+            if want is None:
+                app.mgr.clear_desktops.assert_not_called()
+            else:
+                app.mgr.clear_desktops.assert_called_once_with(every_setup=want)
+        app = SimpleNamespace(exiting=True, mgr=mock.Mock(), _asking_unreadable=False)
+        with mock.patch.object(RW, "ask_clear", return_value="all"):
+            T.TrayApp.run_command(app, T.ID_CLEAR)
         app.mgr.clear_desktops.assert_not_called()
-        app, _ = self.run_with_answer(T.ID_CLEAR, T.G.IDYES)
-        app.mgr.clear_desktops.assert_called_once()
+
+    def test_the_clear_question_has_two_clears_and_cancel_by_default(self):
+        from src import restore_window as RW
+        from src import strings as L
+        text = L.t("msg.clearConfirm")
+        self.assertIn("Clear Current Displays: only for the displays attached now", text)
+        self.assertIn("kept.\n\nClear All: for every set of displays.", text, "a blank row between the two")
+        for button, want in ((RW.ID_CLEAR_CURRENT, "current"), (RW.ID_CLEAR_ALL, "all"), (RW.IDCANCEL, None),
+                             (RW.IDOK, None), ("close", None)):
+            with mock.patch.object(RW.G, "SetForegroundWindow"):
+                win = RW.ClearWindow()
+            try:
+                titles = {cid: RW.N.get_title(h) for cid, h in win._controls.items()}
+                self.assertEqual((titles[RW.ID_CLEAR_CURRENT], titles[RW.ID_CLEAR_ALL], titles[RW.IDCANCEL]),
+                                 ("Clear Current Displays", "Clear All", "Cancel"))
+                self.assertEqual(titles[RW.ID_TEXT], text)
+                style = RW.N.get_style(win._controls[RW.IDCANCEL])
+                self.assertTrue(style & RW.BS_DEFPUSHBUTTON, "Cancel is the default")
+                rects = [RW.N.get_window_rect(win._controls[c]) for c in (RW.ID_CLEAR_CURRENT, RW.ID_CLEAR_ALL, RW.IDCANCEL)]
+                self.assertTrue(all(a[2] <= b[0] for a, b in zip(rects, rects[1:])), "side by side, no overlap")
+                text_rc = RW.N.get_window_rect(win._controls[RW.ID_TEXT])
+                self.assertLessEqual(text_rc[3], rects[0][1], "the text above the buttons")
+                if button == "close":
+                    win.on_message(RW.G.WM_CLOSE, 0, 0)
+                else:
+                    win.on_message(RW.G.WM_COMMAND, button, 0)
+                self.assertEqual(win.choice, want, button)
+                self.assertFalse(win.hwnd, "closed once answered")
+            finally:
+                if win.hwnd:
+                    win.destroy()
 
     def test_overview_item_toggles_the_overview(self):
         mgr = mock.Mock()

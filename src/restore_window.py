@@ -718,6 +718,98 @@ def ask_apply_key(owner: int = 0) -> bool:
     return win.applied
 
 
+ID_CLEAR_CURRENT, ID_CLEAR_ALL = 230, 231  # ClearWindow's two clears (its Cancel is IDCANCEL)
+CLEAR_CURRENT_W, CLEAR_ALL_W = 160, 96
+
+
+class ClearWindow(_Dialog):
+    # Clear Desktops asks which: "Clear Current Displays" (the save and desktops of the displays attached
+    # now), "Clear All" (every set of displays'), or Cancel (the default: Enter, Esc and closing it any
+    # other way all cancel). `choice` = "current", "all" or None
+    WINDOW_CLASS = "DisplayDesktop.Clear"
+
+    def __init__(self, owner: int = 0):
+        super().__init__()
+        self.choice = None
+        self._owner = owner
+        try:
+            self._open(L.t("recovery.clear"), 0, 16 + CLEAR_CURRENT_W + 8 + CLEAR_ALL_W + 8 + 88 + 16, 120, owner=owner)
+            self._build()
+        except BaseException:
+            if self.hwnd:
+                self.destroy()  # (half built: never left behind, invisible, in G.dialogs)
+            raise
+
+    def _build(self) -> None:
+        s = self.s
+        cookie = c_size_t()
+        ctx = _visual_styles()
+        active = bool(ctx) and _ActivateActCtx(ctx, byref(cookie))
+        try:
+            text = L.t("msg.clearConfirm")
+            tw = self.cw - s(32)
+            th = self._text_height(text, tw)
+            self._fit_height(s(16) + th + s(16) + s(28) + s(14))
+            self._add("STATIC", text, SS_NOPREFIX, ID_TEXT, s(16), s(16), tw, th)
+            by = self.ch - s(14 + 28)
+            x = self.cw - s(16 + 88 + 8 + CLEAR_ALL_W + 8 + CLEAR_CURRENT_W)
+            self._add("BUTTON", L.t("clear.current"), WS_TABSTOP, ID_CLEAR_CURRENT, x, by, s(CLEAR_CURRENT_W), s(28))
+            x += s(CLEAR_CURRENT_W + 8)
+            self._add("BUTTON", L.t("clear.all"), WS_TABSTOP, ID_CLEAR_ALL, x, by, s(CLEAR_ALL_W), s(28))
+            self._add("BUTTON", L.t("restore.cancel"), WS_TABSTOP | BS_DEFPUSHBUTTON, IDCANCEL,
+                      self.cw - s(16 + 88), by, s(88), s(28))
+        finally:
+            if active:
+                _DeactivateActCtx(0, cookie.value)
+        self._show(IDCANCEL)
+
+    def _finish(self, choice) -> None:
+        # (its owner enabled again BEFORE this goes: else another app's window comes up over it)
+        self.choice = choice
+        if self._owner:
+            _EnableWindow(self._owner, True)
+        self.destroy()
+
+    def on_message(self, msg, wp, lp):
+        if msg == G.WM_COMMAND:
+            cid = G.loword(wp)
+            if cid == ID_CLEAR_CURRENT:
+                self._finish("current")
+            elif cid == ID_CLEAR_ALL:
+                self._finish("all")
+            elif cid in (IDOK, IDCANCEL):  # (Enter on Cancel, Esc)
+                self._finish(None)
+            return 0
+        if msg == G.WM_CLOSE:
+            self._finish(None)
+            return 0
+        return self._paint_message(msg, wp)
+
+    def on_destroyed(self) -> None:
+        G.dialogs.discard(self._own)
+
+
+def ask_clear(owner: int = 0):
+    # Clear Desktops' question: "current", "all", or None (cancelled, closed, or it can't open). Modal
+    # (over `owner` when given): returns once answered
+    if N.pick_screen(N.screens(), N.cursor_pos()) is None:
+        return None
+    try:
+        win = ClearWindow(owner)
+    except Exception:  # noqa: BLE001 - the question can't open: nothing is cleared, never an error
+        return None
+    if owner:
+        _EnableWindow(owner, False)
+    try:
+        G.run_until(lambda: not win.hwnd)
+    finally:
+        if owner:
+            _EnableWindow(owner, True)
+        if win.hwnd:
+            win.destroy()  # (the loop ended without an answer: the app is quitting. Nothing cleared)
+    return win.choice
+
+
 class BadFolderWindow(_ReportDialog):
     """Settings Folder's Apply / Default chose a folder with data files that can't be read at all:
     each with why (as in Recovery), and Close only (nothing is repaired nor read by force: another

@@ -82,7 +82,8 @@ def real_app_stopped():
     too, and in its first two minutes it puts windows of the same program and title back where it
     last saw them (it recorded earlier test windows), moving them mid-test. It is stopped the clean
     way (run stop: every window shown), and started again afterwards if it was running."""
-    running = "is running" in _run("status")
+    from src import cli
+    running = cli.is_running()
     if running:
         print("Stopping DisplayDesktop for the test (it is started again afterwards).", flush=True)
         _run("stop")

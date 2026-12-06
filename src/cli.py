@@ -3,13 +3,10 @@
     start            start it in the tray (pythonw: no console window) and confirm it is running
     stop             restore every hidden window and exit (never kills it)
     restart          stop, then start
-    status           running? from where? Start with Windows on/off?
     recovery         Recovery: what is wrong with each settings file, Restore Hidden Windows,
                      Recreate Files, Quit (opened in the running copy, or started with it first)
-    enable-startup   start at every Windows sign-in
-    disable-startup  stop doing that
 
-Command names are not case-sensitive and dashes are optional (EnableStartup works too).
+Command names are not case-sensitive and dashes are optional (--Recovery works too).
 """
 from __future__ import annotations
 
@@ -168,74 +165,10 @@ def recovery() -> int:
     return 0
 
 
-def status() -> int:
-    if is_running():
-        hwnd = _main_window()
-        pid = N.get_pid(hwnd) if hwnd else 0
-        exe = N.get_exe_path(hwnd) if hwnd else ""
-        print(f"DisplayDesktop is running (PID {pid}{', ' + exe if exe else ''}).")
-    else:
-        print("DisplayDesktop is not running.")
-    v = sys.version_info
-    print(f"Python {v.major}.{v.minor}.{v.micro}: {sys.executable}")
-    print(f"App command: {startup.command_line()}")
-    s = startup.state()
-    if s == "outdated":
-        print("Start with Windows: on, but the shortcut is outdated (it is updated the next time "
-              "DisplayDesktop starts, or now with 'enable-startup').")
-    elif s == "off" and startup.exists():
-        print("Start with Windows: off (turned off in Settings > Apps > Startup)")
-    else:
-        print(f"Start with Windows: {s}")
-    got = startup.link()
-    if got is not None:
-        print(f"Startup shortcut: {_opens(got['exe'], got['args'])}")
-    if startup.has_run_value():
-        print("An older startup entry (Run value) is there: it is moved to the shortcut the next time "
-              "DisplayDesktop starts.")
-    return 0
-
-
-def _opens(exe: str, args: str) -> str:
-    return f"{exe} {args}" if args else exe
-
-
-def enable_startup() -> int:
-    if not startup.can_manage():
-        print("Not available in test mode.")
-        return 1
-    try:
-        want = startup.target()
-    except OSError:
-        print("Could not add the startup shortcut: no Python opens .pyw files here and this Python has no "
-              "pythonw.exe (it would open a console window at every sign-in).")
-        return 1
-    try:
-        ok = startup.set_enabled(True, want) and startup.state(want) == "on"
-    except OSError:
-        ok = False
-    print(f"Start with Windows: on ({_opens(*want)})" if ok else "Could not add the startup shortcut.")
-    return 0 if ok else 1
-
-
-def disable_startup() -> int:
-    if not startup.can_manage():
-        print("Not available in test mode.")
-        return 1
-    if not startup.exists() and not startup.has_run_value():
-        print("Start with Windows was already off.")
-        return 0
-    try:
-        ok = not startup.set_enabled(False)
-    except OSError:
-        ok = False
-    print("Start with Windows: off" if ok else "Could not remove the startup shortcut.")
-    return 0 if ok else 1
-
-
 def run(command: str) -> int:
     # (-I ignores PYTHONIOENCODING/PYTHONUTF8: a redirected stdout uses the ANSI code page with
-    # "strict" or "surrogateescape", so a path character outside it is printed as "?", never an error)
+    # "strict" or "surrogateescape", so a path character outside it (start's failure names Python's
+    # path) is printed as "?", never an error)
     for stream in (sys.stdout, sys.stderr):
         if getattr(stream, "errors", "replace") not in ("replace", "backslashreplace"):
             try:
@@ -249,13 +182,7 @@ def run(command: str) -> int:
         return stop()
     if cmd == "restart":
         return stop() or start()
-    if cmd == "status":
-        return status()
     if cmd == "recovery":
         return recovery()
-    if cmd == "enablestartup":
-        return enable_startup()
-    if cmd == "disablestartup":
-        return disable_startup()
     print(f"Unknown command: {command}\n\n{__doc__.strip()}")
     return 2
