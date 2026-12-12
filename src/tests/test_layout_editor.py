@@ -184,7 +184,7 @@ class Model(Base):
         self.win.windows[self.a1].rect = (500, 500, 900, 900)  # moved since: Load puts it back
         self.m.load_desktops()
         self.m.sync()
-        self.assertEqual(self.win.windows[self.a1].rect, (2020, 100, 2820, 700))
+        self.assertEqual(self.win.windows[self.a1].rect, (2020, 100, 2420, 500), "the edited position, its own size")
         self.assertEqual(self.win.monitor_device_of_window(self.a1), D2)
         self.assertEqual(self.m.saved_layout().showing["MON-B"], 0)
         self.assertFalse(self.win.is_window_visible(self.a1), "on display 2's second desktop (not shown)")
@@ -212,7 +212,7 @@ class Model(Base):
         self.m.load_desktops()
         self.m.sync()
         # (by count: the place left goes to the app's first window, the second has none)
-        self.assertEqual(self.win.windows[self.a1].rect, (300, 200, 1100, 800), "the place left")
+        self.assertEqual(self.win.windows[self.a1].rect, (300, 200, 700, 600), "the place left (its own size)")
         self.assertEqual(self.win.windows[self.a2].rect, (500, 500, 900, 900), "no place left for the other")
 
     def test_a_delete_that_cant_be_written_keeps_the_window(self):

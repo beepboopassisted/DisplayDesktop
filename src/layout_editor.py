@@ -4,7 +4,10 @@
 # "+" adds a desktop, the trash deletes one (its windows join the desktop next to it), a window's
 # right-click menu moves it or deletes it from the save, a click on a card makes it the desktop that
 # display shows after Load. The Layout picker (under the legend) switches to any other saved display
-# layout (each set of displays has its own save): its displays are drawn where they were when saved. Every change is written to layout.json at once;
+# layout (each set of displays has its own save): its displays are drawn where they were when saved. Under
+# it, Allow Resize: a checkbox per saved app (layout.resize_key; one for every display layout): ticked, its
+# windows get their saved size back too wherever DisplayDesktop puts a window back (Load, the startup
+# put-back, reopened windows, displays back). Every change is written to layout.json at once;
 # live windows are not touched (Load puts them there).
 from __future__ import annotations
 
@@ -14,8 +17,8 @@ from . import gui as G
 from . import native as N
 from . import strings as L
 from .desktop_manager import MAX_DESKTOPS_PER_MONITOR, DesktopEntry, DesktopManager, MonitorEntry, WindowEntry
-from .layout import SHARED_HOSTS
-from .overview import ACCENT, CAPTION_TEXT, Overview, _a, _c, fit
+from .layout import SHARED_HOSTS, resize_key
+from .overview import ACCENT, CAPTION_TEXT, TEXT_DIM, WHITE, Overview, _a, _c, fit
 
 MF_CHECKED = 0x8
 
@@ -33,6 +36,14 @@ WINDOW_FILL = (48, 86, 160)   # where the window is on its display
 _PLACE = ("Display", "Desktop", "WorkLeft", "WorkTop", "Left", "Top", "Right", "Bottom")
 
 
+class ResizeChip:
+    # One app's Allow Resize checkbox (content coordinates)
+    __slots__ = ("rect", "key", "label", "exe")
+
+    def __init__(self, rect: tuple, key: tuple, label: str, exe: str):
+        self.rect, self.key, self.label, self.exe = rect, key, label, exe
+
+
 class SavedDesktops:
     # The saved desktops being edited, with the calls the Overview makes on a DesktopManager.
     # Windows: keys 1..n (WindowEntry.handle); each change is written at once (write_saved)
@@ -40,6 +51,7 @@ class SavedDesktops:
     def __init__(self, mgr: DesktopManager, saved):
         self._mgr = mgr
         self.real = mgr  # (the editor's Layout picker reads other saved layouts through it)
+        self.resize = set(mgr.resize_apps())  # Allow Resize: apps (layout.resize_key) given their saved size
         self._load(saved)
 
     def _load(self, saved) -> None:
@@ -98,6 +110,28 @@ class SavedDesktops:
     def exe(self, key: int) -> str:
         return self.entries[key].Exe
 
+    def apps(self) -> list[tuple[tuple, str, str]]:
+        # The saved apps of this layout, once each, by name: (resize_key, name as on its tiles, program)
+        seen = {}
+        for k, e in self.entries.items():
+            rk = resize_key(e.Exe, e.TitleHash)
+            if rk not in seen:
+                seen[rk] = (rk, self.label(k), e.Exe)
+        return sorted(seen.values(), key=lambda a: (a[1].lower(), a[0]))
+
+    def allows_resize(self, key: tuple) -> bool:
+        return key in self.resize
+
+    def set_resize(self, key: tuple, on: bool) -> bool:
+        # Allow Resize ticked or unticked: written at once; on failure the user is told and what is on
+        # disk shown again
+        if self._mgr.set_resize(key, on) == 0:
+            self.resize = set(self._mgr.resize_apps())
+            return True
+        G.message_box(L.t("ed.writeFailed"), G.MB_OK | G.MB_ICONWARNING)
+        self.resize = set(self._mgr.resize_apps())
+        return False
+
     def where(self, key: int):
         # (work area of its display, the window's normal rect in screen coordinates, maximized)
         p = self.place[key]
@@ -116,7 +150,7 @@ class SavedDesktops:
         return m.name if m is not None else None
 
     def _move_place(self, key: int, name: str) -> None:
-        # Onto another display: same relative position, size kept where it fits (as a live move)
+        # Onto another display: same relative position, same size (as a live move)
         p = self.place[key]
         if p["Display"] == name:
             return
@@ -240,7 +274,10 @@ class LayoutEditor(Overview):
     TIP_WINDOW, TIP_HEADER, TIP_ADD, TIP_TRASH = "ed.tip.window", "ov.tip.header", "ed.tip.add", "ov.tip.trash"
     CAN_GOTO = False
     CAN_DELETE = True
+    HOVER_KINDS = Overview.HOVER_KINDS + ("picker", "resize")
     _picker: tuple | None = None  # the Layout picker's rect (content coordinates) once laid out
+    _resize_label: tuple | None = None  # "Allow Resize:" (content coordinates), None without saved apps
+    _chips: tuple = ()  # ResizeChip per saved app
     BG_COLOR, CARD_COLOR, CARD_EDGE = BG, CARD_BG, CARD_BORDER
     CHIP_COLOR, CHIP_HOVER_COLOR, CHIP_EDGE = CHIP_BG, CHIP_HOVER, CHIP_BORDER
 
@@ -285,7 +322,32 @@ class LayoutEditor(Overview):
         s = self.s
         tw, th = G.measure_text(hdc, self._picker_text(), self.font(10, bold=True))
         self._picker = (x0 + s(4), y, min(tw + s(28), max_w - s(4)), th + s(12))
-        return y + th + s(12) + s(12)
+        y += th + s(12) + s(12)
+        return self._layout_chips(hdc, x0, y, max_w)
+
+    def _layout_chips(self, hdc, x0: int, y: int, max_w: int) -> int:
+        # Allow Resize: "Allow Resize:" then a checkbox chip per saved app, wrapping onto more lines
+        s = self.s
+        apps = self._mgr.apps()
+        self._resize_label, self._chips = None, ()
+        if not apps:
+            return y
+        f = self.font(9.5)
+        lw, lh = G.measure_text(hdc, L.t("ed.resize"), self.font(9.5, bold=True))
+        ch = max(lh, s(16)) + s(10)
+        self._resize_label = (x0 + s(4), y, lw, ch)
+        left = x0 + s(4) + lw + s(10)
+        cx, chips = left, []
+        for key, label, exe in apps:
+            tw, _ = G.measure_text(hdc, label, f)
+            icon_w = s(16) + s(6) if self._exe_icon(exe) else 0  # (no icon: no gap)
+            cw = min(s(8) + s(14) + s(6) + icon_w + tw + s(10), max_w - (left - x0))
+            if cx + cw > x0 + max_w and cx > left:
+                cx, y = left, y + ch + s(6)
+            chips.append(ResizeChip((cx, y, cw, ch), key, label, exe))
+            cx += cw + s(8)
+        self._chips = tuple(chips)
+        return y + ch + s(12)
 
     def _paint_extra(self, dc: int, sc: int) -> None:
         if self._picker is None:
@@ -298,11 +360,50 @@ class LayoutEditor(Overview):
             sh.draw_round((x, y, x + w, y + h), s(4), _a(CHIP_BORDER), s(1))
         G.draw_text(dc, self._picker_text(), self.font(10, bold=True), (x + s(10), y, x + w - s(4), y + h),
                     _c(CAPTION_TEXT), G.DT_LEFT | G.DT_VCENTER | G.DT_SINGLELINE | G.DT_END_ELLIPSIS)
+        if self._resize_label is not None:
+            lx, ly, lw, lh = self._resize_label
+            G.draw_text(dc, L.t("ed.resize"), self.font(9.5, bold=True), (lx, ly - sc, lx + lw, ly - sc + lh),
+                        _c(CAPTION_TEXT), G.DT_LEFT | G.DT_VCENTER | G.DT_SINGLELINE)
+        for chip in self._chips:
+            self._paint_chip(dc, chip, sc)
+
+    def _paint_chip(self, dc: int, chip: ResizeChip, sc: int) -> None:
+        # [checkbox] icon name: ticked = accent box with a white check mark
+        s = self.s
+        x, y, w, h = chip.rect
+        y -= sc
+        on = self._mgr.allows_resize(chip.key)
+        bs = s(14)
+        bx, by = x + s(8), y + (h - bs) // 2
+        with G.Shapes(dc) as sh:
+            sh.fill_round((x, y, x + w, y + h), s(4), _a(CHIP_HOVER if self._hover is chip else CHIP_BG))
+            sh.draw_round((x, y, x + w, y + h), s(4), _a(ACCENT if self._hover is chip else CHIP_BORDER), s(1))
+            if on:
+                sh.fill_round((bx, by, bx + bs, by + bs), s(3), _a(ACCENT))
+                sh.draw_lines(((bx + bs * 0.22, by + bs * 0.52), (bx + bs * 0.42, by + bs * 0.72),
+                               (bx + bs * 0.78, by + bs * 0.30)), _a(WHITE), s(1.8))
+            else:
+                sh.draw_round((bx, by, bx + bs, by + bs), s(3), _a(TEXT_DIM), s(1.2))
+        tx = bx + bs + s(6)
+        icon = self._exe_icon(chip.exe)
+        if icon:
+            G.DrawIconEx(dc, tx, y + (h - s(16)) // 2, icon, s(16), s(16), 0, 0, 3)
+            tx += s(16) + s(6)
+        G.draw_text(dc, chip.label, self.font(9.5), (tx, y, x + w - s(6), y + h), _c(CAPTION_TEXT),
+                    G.DT_LEFT | G.DT_VCENTER | G.DT_SINGLELINE | G.DT_END_ELLIPSIS)
+
+    def _extra_tips(self, r) -> list:
+        tip = L.t("ed.tip.resize")
+        return [(r(c.rect), c.label + "\n" + tip) for c in self._chips]
 
     def hit(self, x: int, y: int):
         p = self._picker
         if p is not None and p[0] <= x < p[0] + p[2] and p[1] <= y + self._scroll < p[1] + p[3]:
             return ("picker", self)
+        for c in self._chips:
+            cx, cy, cw, ch = c.rect
+            if cx <= x < cx + cw and cy <= y + self._scroll < cy + ch:
+                return ("resize", c)
         return super().hit(x, y)
 
     def _choose_layout(self) -> None:
@@ -340,7 +441,10 @@ class LayoutEditor(Overview):
         return Tile(win, b, (b[0] + s(4), b[1] + s(4), b[2] - s(8), max(1, b[3] - s(8) - s(22))))
 
     def _icon(self, key: int) -> int:
-        exe = self._mgr.exe(key).lower()
+        return self._exe_icon(self._mgr.exe(key))
+
+    def _exe_icon(self, exe: str) -> int:
+        exe = exe.lower()
         if exe not in self._icons:
             self._icons[exe] = N.exe_small_icon(exe)
         return self._icons[exe]
@@ -354,6 +458,9 @@ class LayoutEditor(Overview):
             super()._clicked(kind, item)
         elif kind == "picker":
             self._choose_layout()
+        elif kind == "resize":
+            md = self._mgr
+            self.act(lambda: md.set_resize(item.key, not md.allows_resize(item.key)))
         # (a window: nothing to go to)
 
     def _paint_tile_content(self, dc: int, t, sc: int) -> None:

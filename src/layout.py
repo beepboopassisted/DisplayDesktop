@@ -44,6 +44,13 @@ _FIELDS = ("Exe", "Class", "TitleHash", "Display", "Desktop", "WorkLeft", "WorkT
 # App: a Store app window's app id (SHARED_HOSTS; tray "Edit" shows that app's name), written only when set
 
 
+def resize_key(exe: str, title_hash_: str) -> tuple:
+    # An app as Allow Resize (tray Edit) knows it: its program (Store apps, SHARED_HOSTS: with their title
+    # hash, as matching counts them), whatever its window class and display layout
+    exe = exe.lower()
+    return (exe, title_hash_ if os.path.basename(exe) in SHARED_HOSTS else "")
+
+
 def setup_key(names) -> tuple:
     """A display setup: the names of the displays attached, sorted (each setup keeps its own places)."""
     return tuple(sorted({n for n in names if n}))
@@ -183,6 +190,9 @@ class WindowLayout:
         # display setups Clear Desktops emptied whose file write is still owed (clear): a read meanwhile
         # (the file was held or offline) gets them dropped again; emptied once written
         self._cleared: set[tuple] = set()
+        # Allow Resize (tray Edit): the apps (resize_key) whose windows get their saved size back too, in
+        # every display setup ("Resize"; every other window keeps its own size)
+        self._resize: frozenset[tuple] = frozenset()
         self._setup: tuple = ()  # the display setup attached now (use_setup)
         self._names: dict[str, str] = {}  # device -> display name, in that setup
         self._bound: dict[int, Entry] = {}  # live window -> its entry (of the setup in use)
@@ -209,10 +219,10 @@ class WindowLayout:
         if not os.path.exists(self._file):
             if theirs_chosen:
                 # that folder's data has no saved desktops: none (the old save is not carried over)
-                self._entries, self._showing, self._works = [], {}, {}
+                self._entries, self._showing, self._works, self._resize = [], {}, {}, frozenset()
                 self._bound.clear()
                 self._loaded({}, [])
-            elif self._entries or self._showing:
+            elif self._entries or self._showing or self._resize:
                 self._dirty = not self._write()  # (a failed write is made again by flush)
             return
         mine = json.dumps(self._data(), sort_keys=True)
@@ -225,7 +235,7 @@ class WindowLayout:
             self._load_file()
             if self._unread and theirs_chosen:
                 # its own save, not readable yet: not ours either (read later, by retry_read)
-                self._entries, self._showing, self._works = [], {}, {}
+                self._entries, self._showing, self._works, self._resize = [], {}, {}, frozenset()
                 self._loaded({}, [])
 
     def _load_file(self) -> None:
@@ -257,7 +267,14 @@ class WindowLayout:
                         is_int(n) for n in shift) else (0, 0)
                     if rects:
                         works[setup] = (rects, shift)
+            resize = set()
+            listed = data.get("Resize")
+            for r in listed if isinstance(listed, list) else ():
+                if isinstance(r, dict) and isinstance(r.get("Exe"), str) and r["Exe"]:
+                    th = r.get("TitleHash")
+                    resize.add(resize_key(r["Exe"], th if isinstance(th, str) else ""))
             self._entries, self._showing, self._works = [e for e, _ in pairs], showing, works
+            self._resize = frozenset(resize)
             if self._cleared:
                 self._drop_cleared()  # (a Clear not written yet: what it emptied stays empty)
             self._unread = False
@@ -278,7 +295,7 @@ class WindowLayout:
                 self._held = now - self._held_since < paths.HELD_REFUSED_S
         except Exception:  # noqa: BLE001 - damaged: nothing saved
             self._unread = False
-            self._entries, self._showing, self._works = [], {}, {}
+            self._entries, self._showing, self._works, self._resize = [], {}, {}, frozenset()
             self._loaded({}, [])
 
     def _loaded(self, data: dict, pairs: list[tuple[Entry, dict]]) -> None:
@@ -454,6 +471,29 @@ class WindowLayout:
         # ({display name: work area when saved}, main work-area top-left then), or None (saved before 1.2.1)
         return self._works.get(setup)
 
+    def resizes(self, e: Entry) -> bool:
+        # Allow Resize: the entry's app gets its saved size back when its window is put there (apply)
+        return bool(self._resize) and resize_key(e.Exe, e.TitleHash) in self._resize
+
+    def resize_apps(self) -> frozenset:
+        return self._resize
+
+    def set_resize(self, key: tuple, on: bool) -> int:
+        # Tray Edit's Allow Resize of an app (resize_key), written to layout.json at once; memory changes
+        # only once written. 0 = written (or nothing to change); -1 not written; read_problem's codes
+        problem = self.read_problem()
+        if problem:
+            return problem
+        new = self._resize | {key} if on else self._resize - {key}
+        if new == self._resize:
+            return 0
+        if not write_json(self._file, self._data(resize=new)):
+            return -1
+        self._resize = new
+        self._cleared.clear()  # (an owed Clear is in this write too)
+        self._dirty = False
+        return 0
+
     def write_edit(self, fields: dict, showing: dict[str, int], removed=(), setup: tuple | None = None) -> int:
         # Tray "Edit": `fields` = {entry of the setup in use: {field: new value}}, the setup's shown
         # desktops and `removed` (entries deleted from the save); written to layout.json, other setups
@@ -506,7 +546,8 @@ class WindowLayout:
         # this Clear emptied is dropped from what it holds. Not written now: a later sync writes it
         # (flush): the cleared save must not come back.
         if every_setup:
-            self._entries, self._showing, self._works = [], {}, {}
+            # (Allow Resize too: nothing of the saves is left)
+            self._entries, self._showing, self._works, self._resize = [], {}, {}, frozenset()
             self._cleared.clear()
             self._unread = False  # (everything goes: whatever the file holds is replaced)
         else:
@@ -565,9 +606,10 @@ class WindowLayout:
         self._cleared.clear()  # (written: a later read is the truth again)
         return True
 
-    def _data(self, entries: list[Entry] | None = None, showing: dict | None = None, works: dict | None = None) -> dict:
-        """layout.json: {"Setups": [{"Displays": [...], "Windows": [...], "Showing": {...}, "Work": {...},
-        "Shift": [x, y]}]}."""
+    def _data(self, entries: list[Entry] | None = None, showing: dict | None = None, works: dict | None = None,
+              resize: frozenset | None = None) -> dict:
+        # layout.json: {"Setups": [{"Displays": [...], "Windows": [...], "Showing": {...}, "Work": {...},
+        # "Shift": [x, y]}], "Resize": [{"Exe"[, "TitleHash"]}]}
         setups = group_setups(self._entries if entries is None else entries, Entry.to_json)
         for key, shown in (self._showing if showing is None else showing).items():
             setups.setdefault(key, {"Displays": list(key), "Windows": []})["Showing"] = shown
@@ -575,24 +617,36 @@ class WindowLayout:
             if key in setups:  # (a setup whose save is gone takes its work areas with it)
                 setups[key]["Work"] = {k: list(v) for k, v in rects.items()}
                 setups[key]["Shift"] = list(shift)
-        return {"Setups": list(setups.values())}
+        data = {"Setups": list(setups.values())}
+        resize = self._resize if resize is None else resize
+        if resize:  # (none ticked: the file as before)
+            data["Resize"] = [{"Exe": exe, "TitleHash": th} if th else {"Exe": exe} for exe, th in sorted(resize)]
+        return data
 
     # ---- applying
 
     @staticmethod
-    def apply(h: int, e: Entry, device: str, win) -> bool:
-        """Moves the window to its saved position and state (normal, maximized or minimized)
-        on the given display, shifted if that display moved in the layout. A window already there
-        is not touched. A hidden window stays hidden (placement with SW_HIDE: only its position
-        moves; the caller applies the saved state when it shows it). The caller skips windows that
-        are not responding."""
+    def apply(h: int, e: Entry, device: str, win, resize: bool = False) -> bool:
+        # Moves the window to its saved position (its size kept) and state (normal, maximized or minimized)
+        # on the given display, shifted if that display moved in the layout. A window already there
+        # is not touched. A hidden window stays hidden (placement with SW_HIDE: only its position
+        # moves; the caller applies the saved state when it shows it). The caller skips windows that
+        # are not responding. `resize` (its app ticked Allow Resize in tray Edit): the saved size too, no
+        # bigger than the display's work area
         with win.in_window_dpi_context(h):
             work = win.get_work_area(device)
             wp = win.get_placement(h)
             if not work or work == (0, 0, 0, 0) or wp is None:
                 return False
             dx, dy = work[0] - e.WorkLeft, work[1] - e.WorkTop
-            rc = (e.Left + dx, e.Top + dy, e.Right + dx, e.Bottom + dy)
+            cl, ct, cr, cb = wp.rcNormalPosition.tup()
+            width, height = cr - cl, cb - ct
+            if resize and e.Right > e.Left and e.Bottom > e.Top:
+                width = min(e.Right - e.Left, work[2] - work[0])
+                height = min(e.Bottom - e.Top, work[3] - work[1])
+            # Otherwise only the saved position: the window keeps its own size (DisplayDesktop never
+            # resizes windows unasked)
+            rc = (e.Left + dx, e.Top + dy, e.Left + dx + width, e.Top + dy + height)
             if wp.showCmd == e.ShowCmd and wp.rcNormalPosition.tup() == rc:
                 return False
             wp.flags = 0

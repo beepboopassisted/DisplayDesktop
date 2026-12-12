@@ -136,7 +136,7 @@ def forget_failures(folder: str | None = None) -> None:
 # ours, a bad format), or of a NEWER format (a hacked file, or an older version installed again, e.g.
 # from a backup or on a new computer). The user is asked (tray: Quit, or delete the files and start
 # them fresh; never converted back or repaired); until answered it reads as damaged (ValueError).
-FORMAT = 9
+FORMAT = 10
 FORMAT_KEY = "Format"
 
 
@@ -202,8 +202,14 @@ def _from_8(name: str, data: dict) -> dict:
     return data
 
 
+def _from_9(name: str, data: dict) -> dict:
+    # Format 10: layout.json may carry "Resize" (the apps ticked Allow Resize in tray Edit: their windows get
+    # their saved size back too). Older files have none: no app is resized
+    return data
+
+
 MIGRATIONS: dict[int, object] = {1: _from_1, 2: _from_2, 3: _from_3, 4: _from_4, 5: _from_5, 6: _from_6, 7: _from_7,
-                                 8: _from_8}  # format n -> fn(file name, data) returning that file's data in format n + 1
+                                 8: _from_8, 9: _from_9}  # format n -> fn(file name, data) returning that file's data in format n + 1
 on_unreadable = None  # called with a data file's path when it can't be read at all (tray: the question);
 # returns whether that question covers the file (the error then carries `asked = True`)
 kept: set[str] = set()  # normcased paths waiting for the Quit / Recreate Files answer: never written over

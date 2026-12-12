@@ -349,6 +349,14 @@ _GdipFillPath = _f(gdiplus, "GdipFillPath", c_int, c_void_p, c_void_p, c_void_p)
 _GdipDrawPath = _f(gdiplus, "GdipDrawPath", c_int, c_void_p, c_void_p, c_void_p)
 _GdipDrawRectangleI = _f(gdiplus, "GdipDrawRectangleI", c_int, c_void_p, c_void_p, c_int, c_int, c_int, c_int)
 
+
+class _PointF(Structure):
+    _fields_ = [("X", c_float), ("Y", c_float)]
+
+
+_GdipDrawLines = _f(gdiplus, "GdipDrawLines", c_int, c_void_p, c_void_p, POINTER(_PointF), c_int)
+_GdipSetPenLineJoin = _f(gdiplus, "GdipSetPenLineJoin", c_int, c_void_p, c_int)
+
 _gdiplus_token = c_size_t(0)
 
 
@@ -406,6 +414,14 @@ class Shapes:
     def draw_rect(self, x: int, y: int, w: int, h: int, color: int, width: float, dashed: bool = False) -> None:
         pen = self._pen(color, width, dashed)
         _GdipDrawRectangleI(self.g, pen, x, y, w, h)
+        _GdipDeletePen(pen)
+
+    def draw_lines(self, points, color: int, width: float) -> None:
+        # A polyline through (x, y) points, round joins (a check mark)
+        pen = self._pen(color, width, False)
+        _GdipSetPenLineJoin(pen, 2)  # LineJoinRound
+        pts = (_PointF * len(points))(*(_PointF(x, y) for x, y in points))
+        _GdipDrawLines(self.g, pen, pts, len(points))
         _GdipDeletePen(pen)
 
     @staticmethod

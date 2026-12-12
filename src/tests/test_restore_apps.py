@@ -24,6 +24,11 @@ STORE = dict(exe=r"C:\Windows\System32\ApplicationFrameHost.exe", cls="Applicati
 CALC = "Calculator_8wekyb3d8bbwe!App"
 
 
+def placed(place, size):
+    # A window put back at a place: its top-left, the window's own size (never resized)
+    return place[0], place[1], place[0] + size[0], place[1] + size[1]
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="dd-apps-")
@@ -252,7 +257,7 @@ class Relaunch(Base):
         self.relaunch(m2)
         b = self.win.add("Beta", 0, exe=self.beta, pid=6102, rect=(300, 300, 700, 700))  # Beta opens again
         m2.sync()
-        self.assertEqual(self.win.windows[b].rect, (100, 100, 900, 700), "its last known place")
+        self.assertEqual(self.win.windows[b].rect, (100, 100, 500, 500), "its last known place, its own size")
 
 
 class StoreAppWindows(Base):
@@ -261,6 +266,7 @@ class StoreAppWindows(Base):
     # gets them back with one start); nothing more once a start brings none
     DEV = r"\\.\DISPLAY1"
     RECTS = [(100, 100, 500, 600), (520, 100, 920, 600), (940, 100, 1340, 600)]
+    BACK = sorted(placed(r, (340, 440)) for r in RECTS)  # the started windows (340x440) at those places
 
     def setUp(self):
         super().setUp()
@@ -302,7 +308,7 @@ class StoreAppWindows(Base):
         self.run_for(m, 30_000)
         self.assertEqual(self.started, [CALC] * 3, "one start per window")
         self.assertEqual(len(self.new), 3)
-        self.assertEqual(sorted(self.win.windows[h].rect for h in self.new), sorted(self.RECTS),
+        self.assertEqual(sorted(self.win.windows[h].rect for h in self.new), self.BACK,
                          "each in its own place")
         self.assertEqual(sorted(m._locate(h)[1] for h in self.new), [0, 0, 1], "and on its own desktop")
         self.assertEqual(m._places.waiting_for(CALC), 0)
@@ -346,7 +352,7 @@ class StoreAppWindows(Base):
         m.sync()
         self.run_for(m, 60_000)
         self.assertEqual(self.started, [CALC])
-        self.assertEqual(sorted(self.win.windows[h].rect for h in self.new), sorted(self.RECTS))
+        self.assertEqual(sorted(self.win.windows[h].rect for h in self.new), self.BACK)
 
     def test_a_start_that_brings_no_window_ends_it(self):
         self.per_start = 0
@@ -366,7 +372,7 @@ class StoreAppWindows(Base):
         self.started.clear()
         self.run_for(m, 30_000)
         self.assertEqual(self.started, [CALC] * 2, "only the two still missing")
-        self.assertEqual(sorted(self.win.windows[h].rect for h in self.new), sorted(self.RECTS))
+        self.assertEqual(sorted(self.win.windows[h].rect for h in self.new), self.BACK)
 
     def test_a_copy_already_running_without_a_window_gets_one_start_after_the_wait(self):
         m = self.manager()
@@ -421,7 +427,8 @@ class AppPlacesItsOwnWindows(Base):
         self.new = [self.win.add(f"Page {i}", 0, exe=self.alpha, cls="BrowserWindowClass", rect=(50, 50, 500, 500))
                     for i in range(3)]
         self.m.sync()
-        self.assertEqual(self.where(), [(i, r) for i, r in enumerate(self.RECTS)], "put back as they open")
+        self.assertEqual(self.where(), [(i, placed(r, (450, 450))) for i, r in enumerate(self.RECTS)],
+                         "put back as they open (their own 450x450)")
 
     def where(self):
         out = []
@@ -440,7 +447,7 @@ class AppPlacesItsOwnWindows(Base):
         self.win.advance(500)
         self.app_restores_its_session()
         self.m.sync()
-        self.assertEqual(self.where(), [(0, self.RECTS[0]), (1, self.RECTS[1]), (2, self.RECTS[2])])
+        self.assertEqual(self.where(), [(i, placed(r, (700, 500))) for i, r in enumerate(self.RECTS)])  # the app's size
         self.assertEqual([self.win.windows[h].visible for h in self.new], [True, False, False],
                          "the ones on other desktops hidden again")
 
@@ -491,7 +498,7 @@ class AppPlacesItsOwnWindowsSlowly(AppPlacesItsOwnWindows):
         self.win.advance(2500)
         self.app_restores_its_session()
         self.m.sync()
-        self.assertEqual(self.where(), [(0, self.RECTS[0]), (1, self.RECTS[1]), (2, self.RECTS[2])])
+        self.assertEqual(self.where(), [(i, placed(r, (700, 500))) for i, r in enumerate(self.RECTS)])  # the app's size
 
 
 class ShutdownKinds(Relaunch):
@@ -582,7 +589,7 @@ class ShutdownKinds(Relaunch):
     def test_the_sign_in_is_written(self):
         self.run_then_reboot(reboot=False)
         self.assertEqual(self.places()["Logon"], self.win.logon)
-        self.assertEqual(paths.FORMAT, 9)
+        self.assertGreaterEqual(paths.FORMAT, 9)
         self.assertIs(paths.MIGRATIONS[7], paths._from_7)
         self.assertIs(paths.MIGRATIONS[8], paths._from_8)
 

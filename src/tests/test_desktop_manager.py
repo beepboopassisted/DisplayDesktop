@@ -25,6 +25,11 @@ from moving import move_active
 D1, D2 = r"\\.\DISPLAY1", r"\\.\DISPLAY2"
 
 
+def at(place, size=(400, 400)):
+    # A window put back at a place: its top-left, the window's own size (never resized)
+    return place[0], place[1], place[0] + size[0], place[1] + size[1]
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="ws-test-")
@@ -342,6 +347,30 @@ class Safety(Base):
         self.assertTrue(self.visible(untitled_plain))
         m.switch_relative(-1)
         self.assertTrue(self.visible(main) and self.visible(palette))
+
+    def test_an_app_s_dialog_goes_with_its_window(self):
+        main = self.win.add("Editor")
+        other = self.win.add("Other", 1)
+        dlg = self.win.add("Options", rect=(300, 300, 700, 600), anchor=main)  # titled, framed, not a tool window
+        m = self.manager()
+        m.sync()
+        self.assertNotIn(dlg, m.desktops_of(D1)[0], "not a window of its own")
+        self.new_desktop(m)
+        self.assertFalse(self.visible(main) or self.visible(dlg), "hidden with its window")
+        m.switch_relative(-1)
+        self.assertTrue(self.visible(main) and self.visible(dlg))
+        self.assertEqual(self.win.windows[dlg].rect, (300, 300, 700, 600))
+        self.assertIn(other, m.desktops_of(D2)[0])
+
+    def test_a_window_owned_by_a_hidden_or_tool_window_is_its_own(self):
+        # (some frameworks own the main window by an invisible window; a palette can own a dialog)
+        hidden_owner = self.win.add("App", visible=False)
+        tool = self.win.add("Tools", exstyle=N.WS_EX_TOOLWINDOW)
+        a = self.win.add("Main", anchor=hidden_owner)
+        b = self.win.add("Dialog", anchor=tool)
+        m = self.manager()
+        m.sync()
+        self.assertTrue({a, b} <= set(m.desktops_of(D1)[0]))
 
     def test_floating_window_released_when_main_reshown_by_app(self):
         main = self.win.add("Editor")
@@ -826,7 +855,7 @@ class SavedLayout(Base):
         self.assertIn(a2, m.desktops_of(D1)[1], "on its own desktop")
         self.assertEqual(m.current_of(D1), 1, "the window in use: its desktop shown")
         self.assertTrue(self.visible(a2))
-        self.assertEqual(self.win.windows[a2].rect, (50, 60, 850, 660), "the closed window's position")
+        self.assertEqual(self.win.windows[a2].rect, (50, 60, 450, 460), "the closed window's position, its own size")
 
     def test_matched_whatever_the_title_only_during_grace(self):
         a = self.win.add("Inbox (3) - Mail", exe=r"C:\Apps\mail.exe", cls="Mail")
@@ -1186,7 +1215,8 @@ class LastKnownPlaces(Base):
         self.win.windows[b].rect = (0, 0, 640, 480)  # wherever it is when DisplayDesktop starts again
         m2.sync()
         self.assertEqual(self.where(m2, b), (D1, 1))
-        self.assertEqual(self.win.windows[b].rect, (500, 400, 1300, 900), "the position at the moment of quitting")
+        self.assertEqual(self.win.windows[b].rect, (500, 400, 1140, 880),
+                         "the position at the moment of quitting, its own size")
 
     def test_computer_restart_puts_reopened_windows_back(self):
         m, a, b, c = self.arrange()
@@ -1201,7 +1231,7 @@ class LastKnownPlaces(Base):
         a2, b2, c2 = self.reopen()
         m2.sync()
         self.assertEqual([self.where(m2, h) for h in (a2, b2, c2)], [(D1, 0), (D1, 1), (D2, 1)])
-        self.assertEqual(self.win.windows[b2].rect, (100, 120, 900, 720), "at its last known position")
+        self.assertEqual(self.win.windows[b2].rect, (100, 120, 500, 520), "at its last known position, its own size")
         self.assertFalse(self.visible(b2))
 
     def test_grace_syncs_match_places_only_when_a_new_window_opens(self):
@@ -1335,9 +1365,11 @@ class LastKnownPlaces(Base):
             m2.sync()
             first, second = made
             self.assertEqual(self.where(m2, first), (D1, 1), f"the first to open: A's place (B first: {b_first})")
-            self.assertEqual(self.win.windows[first].rect, (1000, 100, 1900, 900), "at A's position")
+            # each keeps its own width: B's window 1000 wide, A's 900
+            w1, w2 = (1000, 900) if b_first else (900, 1000)
+            self.assertEqual(self.win.windows[first].rect, (1000, 100, 1000 + w1, 900), "at A's position")
             self.assertEqual(self.where(m2, second), (D2, 1), f"the second: B's place (B first: {b_first})")
-            self.assertEqual(self.win.windows[second].rect, (2800, 100, 3700, 900), "at B's position")
+            self.assertEqual(self.win.windows[second].rect, (2800, 100, 2800 + w2, 900), "at B's position")
             m2.restore_all()
 
     def test_positions_are_recorded_every_2_seconds(self):
@@ -1550,8 +1582,8 @@ class MatchByCount(Base):
         m2.sync()
         b = self.win.add("Report - Editor", 0, rect=(300, 300, 700, 700), **self.ED)
         m2.sync()
-        self.assertEqual((self.where(m2, a), self.win.windows[a].rect), ((D1, 1), self.P1), "the first: P1")
-        self.assertEqual((self.where(m2, b), self.win.windows[b].rect), ((D2, 0), self.P2), "the second: P2")
+        self.assertEqual((self.where(m2, a), self.win.windows[a].rect), ((D1, 1), at(self.P1)), "the first: P1")
+        self.assertEqual((self.where(m2, b), self.win.windows[b].rect), ((D2, 0), at(self.P2)), "the second: P2")
 
     def test_a_third_window_with_two_places_stays_where_it_opened(self):
         m2 = self.two_places_then_reboot()
@@ -1573,8 +1605,8 @@ class MatchByCount(Base):
         m2.sync()
         b = self.win.add("B - Editor", 0, rect=(300, 300, 700, 700), **self.ED)
         m2.sync()
-        self.assertEqual((self.where(m2, c), self.win.windows[c].rect), ((D1, 1), self.P1), "first seen: P1")
-        self.assertEqual((self.where(m2, a), self.win.windows[a].rect), ((D2, 0), self.P2))
+        self.assertEqual((self.where(m2, c), self.win.windows[c].rect), ((D1, 1), at(self.P1)), "first seen: P1")
+        self.assertEqual((self.where(m2, a), self.win.windows[a].rect), ((D2, 0), at(self.P2)))
         self.assertEqual((self.where(m2, b), self.win.windows[b].rect), ((D1, 0), (300, 300, 700, 700)),
                          "the third: stays where it opened")
         self.assertTrue(self.visible(b))
@@ -1595,7 +1627,7 @@ class MatchByCount(Base):
         m2 = self.manager()
         n = self.win.add("Any - Editor", 0, rect=(300, 300, 700, 700), **self.ED)
         m2.sync()
-        self.assertEqual(self.win.windows[n].rect, self.P2, "the first to open: the place of the one seen first")
+        self.assertEqual(self.win.windows[n].rect, at(self.P2), "the first to open: the place of the one seen first")
 
     def test_store_apps_are_counted_per_title(self):
         # Photos twice (P1, P2), then Calculator; after the reboot Calculator opens first
@@ -1619,10 +1651,10 @@ class MatchByCount(Base):
         m2.sync()
         p2 = self.win.add("Photos", 0, rect=(300, 300, 600, 700), **self.STORE)
         m2.sync()
-        self.assertEqual((self.where(m2, c), self.win.windows[c].rect), ((D1, 1), calc_place),
+        self.assertEqual((self.where(m2, c), self.win.windows[c].rect), ((D1, 1), at(calc_place, (300, 400))),
                          "its own app's place, not the first Photos place")
-        self.assertEqual((self.where(m2, p1), self.win.windows[p1].rect), ((D1, 1), self.P1))
-        self.assertEqual((self.where(m2, p2), self.win.windows[p2].rect), ((D2, 0), self.P2))
+        self.assertEqual((self.where(m2, p1), self.win.windows[p1].rect), ((D1, 1), at(self.P1, (300, 400))))
+        self.assertEqual((self.where(m2, p2), self.win.windows[p2].rect), ((D2, 0), at(self.P2, (300, 400))))
         other = self.win.add("Settings", 0, rect=(300, 300, 600, 700), **self.STORE)
         m2.sync()
         self.assertEqual((self.where(m2, other), self.win.windows[other].rect), ((D1, 0), (300, 300, 600, 700)),
@@ -1648,11 +1680,11 @@ class MatchByCount(Base):
         c = self.win.add("Draft - Editor", 0, rect=(500, 500, 900, 900), **self.ED)
         m.sync()
         self.assertEqual([(self.where(m, h), self.win.windows[h].rect) for h in (a, b, c)],
-                         [((D1, 1), self.P1), ((D2, 0), self.P2), ((D1, 0), (500, 500, 900, 900))],
+                         [((D1, 1), at(self.P1)), ((D2, 0), at(self.P2)), ((D1, 0), (500, 500, 900, 900))],
                          "after the grace: the closed ones' displays, desktops and positions by number")
         m.load_desktops()
-        self.assertEqual((self.where(m, a), self.win.windows[a].rect), ((D1, 1), self.P1), "Load: the first, P1")
-        self.assertEqual((self.where(m, b), self.win.windows[b].rect), ((D2, 0), self.P2), "the second, P2")
+        self.assertEqual((self.where(m, a), self.win.windows[a].rect), ((D1, 1), at(self.P1)), "Load: the first, P1")
+        self.assertEqual((self.where(m, b), self.win.windows[b].rect), ((D2, 0), at(self.P2)), "the second, P2")
         self.assertEqual((self.where(m, c), self.win.windows[c].rect), ((D1, 0), (500, 500, 900, 900)),
                          "the third: no saved place, left where it is")
 
@@ -1671,8 +1703,8 @@ class MatchByCount(Base):
         m.sync()
         b = self.win.add("B - Editor", 0, rect=(300, 300, 700, 700), **self.ED)
         m.sync()
-        self.assertEqual((self.where(m, a), self.win.windows[a].rect), ((D2, 0), self.P2), "Order 3 first")
-        self.assertEqual((self.where(m, b), self.win.windows[b].rect), ((D1, 1), self.P1))
+        self.assertEqual((self.where(m, a), self.win.windows[a].rect), ((D2, 0), at(self.P2)), "Order 3 first")
+        self.assertEqual((self.where(m, b), self.win.windows[b].rect), ((D1, 1), at(self.P1)))
         # Recorded with the order they were seen in: a restart keeps it
         self.win.advance(STARTUP_GRACE_MS + 1)
         m.sync()
@@ -1684,7 +1716,7 @@ class MatchByCount(Base):
         m2 = self.manager()
         n = self.win.add("N - Editor", 0, rect=(300, 300, 700, 700), **self.ED)
         m2.sync()
-        self.assertEqual(self.win.windows[n].rect, self.P2, "after the next restart too")
+        self.assertEqual(self.win.windows[n].rect, at(self.P2), "after the next restart too")
 
 
 class ThreeOfAKind(Base):
@@ -1705,6 +1737,11 @@ class ThreeOfAKind(Base):
     def state(self, m, h):
         w = self.win.windows[h]
         return self.where(m, h), w.rect, w.show_cmd
+
+    def reopened(self, states):
+        # the places of `states` taken by windows opened at STACKED: each at its place's top-left, STACKED's size
+        size = (self.STACKED[2] - self.STACKED[0], self.STACKED[3] - self.STACKED[1])
+        return [(where, at(rect, size), show) for where, rect, show in states]
 
     def recorded(self):
         with open(os.path.join(self.dir, PLACES_FILE), encoding="utf-8") as fh:
@@ -1789,7 +1826,7 @@ class ThreeOfAKind(Base):
             new = self.stacked(titles, order)  # all three open on the same spot
             m2.sync()
             got = sorted(self.state(m2, h) for h in new)
-            self.assertEqual(got, final, f"every tile, desktop and state back (opened {order})")
+            self.assertEqual(got, sorted(self.reopened(final)), f"every tile, desktop and state back (opened {order})")
             self.assertEqual(len({self.win.windows[h].rect for h in new}), 3, "no two stacked on one spot")
             m2.restore_all()
             with open(os.path.join(self.dir, PLACES_FILE), "w", encoding="utf-8") as fh:
@@ -1813,7 +1850,7 @@ class ThreeOfAKind(Base):
         # reopened stacked, c's file first, then b's, then a's: by count, c's window takes a's place
         new = self.stacked(["c.txt - Notepad", "b.txt - Notepad", "a.txt - Notepad"], [7201, 7202, 7203])
         m2.sync()
-        self.assertEqual([self.state(m2, h) for h in new], final, "the first to open: the first one's place")
+        self.assertEqual([self.state(m2, h) for h in new], self.reopened(final), "the first to open: the first one's place")
 
     # ---- C: windows recreated in the same boot (new handles): by count too
 
@@ -1834,7 +1871,8 @@ class ThreeOfAKind(Base):
         m2 = self.manager()
         again = self.stacked(["b.txt - Notepad", "c.txt - Notepad", "a.txt - Notepad"], [7001, 7002, 7003])
         m2.sync()
-        self.assertEqual({self.win.windows[h].pid: self.state(m2, h) for h in again}, final,
+        self.assertEqual({self.win.windows[h].pid: self.state(m2, h) for h in again},
+                         {pid: self.reopened([st])[0] for pid, st in final.items()},
                          "each back in the place of its rank, whatever file it shows now")
 
 
@@ -1870,7 +1908,7 @@ class LoadBrowserWindows(Base):
         self.assertEqual(self.where(m, b2), (dev, 1))
         m.load_desktops()
         self.assertEqual(self.where(m, b2), (D2, 0), "back on its saved desktop and display")
-        self.assertEqual(self.win.windows[b2].rect, (2100, 100, 3000, 800), "at its saved position")
+        self.assertEqual(self.win.windows[b2].rect, (2100, 100, 3000, 700), "at its saved position, its own size")
         self.assertEqual((m.current_of(D1), m.current_of(D2)), (0, 0), "each display shows its saved desktop")
         self.assertTrue(self.visible(b2) and self.visible(a), "so both windows are in view")
 

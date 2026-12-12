@@ -539,7 +539,7 @@ class DesktopManager:
             until = self._win.tick_count64() + self.settle_ms
             for h, entry in pairs:
                 if self._locate(h) is not None:
-                    self._settling[h] = [entry, until, self._normal_rect(h), 0]
+                    self._settling[h] = [entry, until, self._normal_rect(h, self._layout.resizes(entry)), 0]
 
     def _reopen(self, windows: list[int]) -> None:
         """Windows new on a desktop get their instance number in their app (reopen.Instances; oldest
@@ -602,7 +602,8 @@ class DesktopManager:
                         w.set_foreground(h)  # (the switch gave focus to the desktop's last window)
                 self.log(f"Reopened window put back: {os.path.basename(key[0])} #{n}.")
                 if self.settle_ms > 0:
-                    self._settling[h] = [place, w.tick_count64() + self.settle_ms, self._normal_rect(h), 0]
+                    self._settling[h] = [place, w.tick_count64() + self.settle_ms,
+                                         self._normal_rect(h, self._layout.resizes(place)), 0]
 
     def _send_to_main(self) -> None:
         # Windows of apps the startup started while the displays were not the last record's, with no
@@ -617,11 +618,15 @@ class DesktopManager:
             if w.is_window(h) and not w.is_hung(h) and self._locate(h) is not None                     and self._locate(h) != (self._monitors[main], 0):
                 self._move_window(h, main, 0)
 
-    def _normal_rect(self, h: int) -> tuple | None:
+    def _normal_rect(self, h: int, whole: bool = False) -> tuple | None:
+        # Top-left of the restored position only: an app resizing its own window isn't put back; `whole`
+        # (its app ticked Allow Resize): the size too
         w = self._win
         with w.in_window_dpi_context(h):
             wp = w.get_placement(h)
-        return wp.rcNormalPosition.tup() if wp is not None else None
+        if wp is None:
+            return None
+        return wp.rcNormalPosition.tup() if whole else wp.rcNormalPosition.tup()[:2]
 
     @property
     def settling(self) -> bool:
@@ -647,7 +652,8 @@ class DesktopManager:
                     or at[1] != min(max(entry.Desktop, 0), MAX_DESKTOPS_PER_MONITOR - 1):
                 del self._settling[h]
                 continue
-            if (at[1] != at[0].current and w.is_window_visible(h)) or self._normal_rect(h) != rect:
+            if (at[1] != at[0].current and w.is_window_visible(h)) \
+                    or self._normal_rect(h, self._layout.resizes(entry)) != rect:
                 if tries >= SETTLE_TRIES or w.is_hung(h):
                     del self._settling[h]
                 else:
@@ -660,7 +666,7 @@ class DesktopManager:
         for h, entry in redo:
             self._place_entry(h, entry, hiding)
             s = self._settling[h]
-            s[2], s[3] = self._normal_rect(h), s[3] + 1
+            s[2], s[3] = self._normal_rect(h, self._layout.resizes(entry)), s[3] + 1
 
     @staticmethod
     def _goes_hidden(entry: Entry, st: MonitorState | None) -> bool:
@@ -724,7 +730,7 @@ class DesktopManager:
         st.desktops[index][h] = None
         if index != st.current:
             self._try_hide(h, hiding.get())  # hidden first, then moved hidden: never shown on the way
-        WindowLayout.apply(h, entry, st.device, w)
+        WindowLayout.apply(h, entry, st.device, w, self._layout.resizes(entry))
         if moving:
             # its floating windows (palettes; hidden with it if its desktop is not shown) go too
             for c in dict.fromkeys(floating + list(self._floating_hidden.get(h, ()))):
@@ -904,6 +910,16 @@ class DesktopManager:
         if self._ended:
             return -1
         return self._layout.write_edit(fields, showing, removed, setup)
+
+    def resize_apps(self) -> frozenset:
+        # Tray "Edit"'s Allow Resize: the apps (layout.resize_key) put back in their saved size too
+        return self._layout.resize_apps()
+
+    def set_resize(self, key: tuple, on: bool) -> int:
+        # Allow Resize of one app, written at once (layout.WindowLayout.set_resize): 0, or why not (< 0)
+        if self._ended:
+            return -1
+        return self._layout.set_resize(key, on)
 
     # ------------------------------------------------------------ persistence and recovery
 
@@ -1637,7 +1653,18 @@ class DesktopManager:
             return False
         if w.is_cloaked(h):
             return False
-        return w.get_class(h) not in CLASS_BLACKLIST and w.get_root(h) == h
+        if w.get_class(h) in CLASS_BLACKLIST or w.get_root(h) != h:
+            return False
+        # A dialog owned by a shown app window is part of it (hides/shows with it as a floating window),
+        # never a window of its own: managed, it was matched to the app's places and moved and resized.
+        # An owner that isn't an app window (hidden, untitled, tool window: some frameworks own their
+        # main window by an invisible one) keeps the window its own
+        a = w.get_root_anchor(h)
+        if a == h or not w.is_window_visible(a):
+            return True
+        ex = w.get_exstyle(a)
+        return ((ex & 0x80 and not ex & 0x40000) or not w.title_length(a) or w.is_cloaked(a)
+                or w.get_class(a) in CLASS_BLACKLIST or w.get_root(a) != a)
 
     # ------------------------------------------------------------ numbering
 
@@ -2142,7 +2169,7 @@ class DesktopManager:
 
     def _move_to_main_display(self, h: int, from_work, screens) -> None:
         """A window of an unplugged display: onto the main display, at the same relative position
-        and size where it fits, in the same state (normal, maximized, minimized). Done through the
+        (same size), in the same state (normal, maximized, minimized). Done through the
         window placement, so a minimized window also comes back on the main display. Windows that
         Windows itself already moved somewhere are taken from where they are now. Not responding:
         left alone (changing its placement would block)."""
@@ -2169,11 +2196,11 @@ class DesktopManager:
             if src is None and from_work and from_work[2] > from_work[0] and from_work[3] > from_work[1]:
                 src = self._to_window_units(from_work, main_px.bounds, main.bounds)  # the gone display
             sl, st_, sr, sb = src if src and src[2] > src[0] and src[3] > src[1] else (l, t, r, b)
-            width, height = min(r - l, mr - ml), min(b - t, mb - mt)
+            width, height = r - l, b - t  # never resized: a bigger window goes to the top-left corner
             rel_x = (l - sl) / (sr - sl) if sr > sl else 0.0
             rel_y = (t - st_) / (sb - st_) if sb > st_ else 0.0
-            x = min(max(ml + int(round(rel_x * (mr - ml))), ml), mr - width)
-            y = min(max(mt + int(round(rel_y * (mb - mt))), mt), mb - height)
+            x = min(max(ml + int(round(rel_x * (mr - ml))), ml), max(ml, mr - width))
+            y = min(max(mt + int(round(rel_y * (mb - mt))), mt), max(mt, mb - height))
             wp.flags &= N.WPF_RESTORETOMAXIMIZED  # (minimized from maximized: restores maximized)
             wp.rcNormalPosition = N.RECT(*self._shift((x, y, x + width, y + height), -dx, -dy))
             hidden = not w.is_window_visible(h)
@@ -2224,13 +2251,12 @@ class DesktopManager:
 
     @staticmethod
     def _fit(rect, src_work, dst_work) -> tuple[int, int, int, int]:
-        """`rect` moved from one work area to another: same relative position, its size kept where
-        it fits, inside the target."""
+        """`rect` moved from one work area to another: same relative position, inside the target as
+        far as it fits; its size never changes (DisplayDesktop never resizes windows)."""
         sl, stp, sr, sb = src_work
         dl, dt, dr, db = dst_work
         sw_, sh_, dw_, dh_ = sr - sl, sb - stp, dr - dl, db - dt
-        width = min(rect[2] - rect[0], dw_)
-        height = min(rect[3] - rect[1], dh_)
+        width, height = rect[2] - rect[0], rect[3] - rect[1]
         rel_x = (rect[0] - sl) / sw_ if sw_ > 0 else 0.0
         rel_y = (rect[1] - stp) / sh_ if sh_ > 0 else 0.0
         x = min(max(dl + int(rel_x * dw_), dl), max(dl, dr - width))
@@ -2249,7 +2275,7 @@ class DesktopManager:
                 self._reposition_one(c, src_device, dst_device)
 
     def _reposition_one(self, h: int, src_device: str, dst_device: str) -> None:
-        """Moves a window to the target monitor: same relative position, size kept where it fits,
+        """Moves a window to the target monitor: same relative position, same size,
         same state (normal, maximized, minimized), visible or hidden as it is.
 
         Done through the window placement, in the window's own DPI coordinates (work areas read in

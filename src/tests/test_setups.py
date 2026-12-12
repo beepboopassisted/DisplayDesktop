@@ -20,6 +20,7 @@ from fakes import FakeScreen, FakeSnapshots, FakeWin
 
 D1, D2 = r"\\.\DISPLAY1", r"\\.\DISPLAY2"
 B_RECT = (2100, 100, 2900, 700)
+B_BACK = (2100, 100, 2900, 600)  # B_RECT's place, b keeping the 800x500 it was resized to
 
 
 class Base(unittest.TestCase):
@@ -193,7 +194,7 @@ class Attach(Base):
         self.win.advance(REFRESH_MS)
         m.sync()
         self.plug(m, scr)
-        self.assertEqual(self.rect(b), B_RECT, "back where it was with both displays")
+        self.assertEqual(self.rect(b), B_BACK, "back where it was with both displays (its size kept)")
         self.assertIn(b, m.desktops_of(D2)[0])
         self.unplug(m)
         self.assertEqual(self.rect(b), (500, 500, 1300, 1000), "where it was with one display")
@@ -213,7 +214,7 @@ class Attach(Base):
         self.assertEqual(self.rect(b), (500, 500, 1300, 1000), "not yet")
         self.win.advance(1)
         m.sync()
-        self.assertEqual(self.rect(b), B_RECT)
+        self.assertEqual(self.rect(b), B_BACK)
 
     def test_a_display_on_another_port_is_the_same_display(self):
         self.win.monitor_names = {"MON-B": "Wide 27", "MON-B-port2": "Wide 27"}
@@ -225,7 +226,7 @@ class Attach(Base):
         m.sync()
         self.win.monitor_ids[D2] = "MON-B-port2"
         self.plug(m, scr)
-        self.assertEqual(self.rect(b), B_RECT)
+        self.assertEqual(self.rect(b), B_BACK)
 
     def test_desktops_and_the_shown_desktop_come_back(self):
         self.win.add("A", 0)

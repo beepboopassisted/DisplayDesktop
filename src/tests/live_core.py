@@ -72,7 +72,10 @@ LAUNCHER = os.path.join(HERE, "..", "..", "DisplayDesktop.pyw")
 
 
 def _run(command: str) -> str:
-    r = subprocess.run([sys.executable, "-B", LAUNCHER, command], capture_output=True, text=True, timeout=60)
+    # The user's own copy: never with a test's test mode (a script that set DISPLAYDESKTOP_DATA in its own
+    # environment once started the user's copy on its scratch folder: default settings, Start With Windows greyed)
+    env = {k: v for k, v in os.environ.items() if k.upper() not in ("DISPLAYDESKTOP_DATA", "DISPLAYDESKTOP_TEST_PIDS")}
+    r = subprocess.run([sys.executable, "-B", LAUNCHER, command], capture_output=True, text=True, timeout=60, env=env)
     return r.stdout
 
 

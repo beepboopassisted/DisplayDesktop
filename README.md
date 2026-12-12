@@ -1,4 +1,4 @@
-# DisplayDesktop 1.2.2
+# DisplayDesktop 1.3.0
 
 **Give every screen its own desktops.** Per-monitor virtual desktops for Windows: flip through virtual desktops on the monitor you're working on while your other screens keep showing exactly what they were. Made for multi-monitor setups.
 
@@ -8,7 +8,7 @@
 
 ## Features
 
-**No installer, just [download](../../releases/download/1.2.2/DisplayDesktop-1.2.2.zip) and `run`. No dependencies except Python.**
+**No installer, just [download](../../releases/download/1.3.0/DisplayDesktop-1.3.0.zip) and `run`. No dependencies except Python.**
 
 - **Per-Screen Desktops** - Each monitor has its own desktops. Switching changes only the screen under your mouse.
 - **Desktops On Demand** - The Overview shows every desktop on every monitor, with previews. Add and delete desktops in the Overview. Drag windows or desktops to rearrange them.
@@ -49,7 +49,7 @@ DisplayDesktop starts in the system tray (two blue screens icon): click it for t
 - **Overview** - All desktops on all monitors (`Ctrl+Alt+↑`).
 - **Left** / **Right** - Previous / next desktop under the mouse (`Ctrl+Alt+←/→`).
 - **Load** - Puts windows back where they were saved with the displays attached now.
-- **Edit** - Edit Saved Layout: move saved windows to other desktops and monitors, like in the Overview. Right-click a window to delete it. **Layout** picks which set of displays' save to edit.
+- **Edit** - Edit Saved Layout: move saved windows to other desktops and monitors, like in the Overview. Right-click a window to delete it. **Layout** picks which set of displays' save to edit. **Allow Resize** (per app): its windows also get their saved size back.
 - **Save** - Saves desktops and window positions for the displays attached now.
 - **Settings**
     - **Add To Start Menu** - Adds DisplayDesktop to the Start menu.

@@ -637,7 +637,7 @@ class PlacedWhileHidden(Base):
         m.load_desktops()
         m.switch_to(D1, 1)
         self.assertTrue(self.visible(a) and not self.win.is_zoomed(a), "normal, as saved")
-        self.assertEqual(self.win.windows[a].rect, (200, 200, 800, 600))
+        self.assertEqual(self.win.windows[a].rect, (200, 200, 1000, 800), "the saved position, its own size")
 
     def test_a_state_kept_for_later_is_dropped_when_its_app_shows_the_window(self):
         a = self.win.add("A", 0, rect=(100, 100, 900, 700))

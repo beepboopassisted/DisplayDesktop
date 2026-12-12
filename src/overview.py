@@ -210,6 +210,7 @@ class Overview(G.Window):
     CAN_DELETE = False  # the window menu's "Delete" (Edit Saved Layout: the window leaves the save)
     TIP_WINDOW, TIP_HEADER, TIP_ADD, TIP_TRASH = "ov.tip.window", "ov.tip.header", "ov.tip.add", "ov.tip.trash"
     CAN_GOTO = True  # the move menu's "Go to this window"
+    HOVER_KINDS = ("tile", "add", "trash")  # hit kinds drawn highlighted under the mouse
     BG_COLOR, CARD_COLOR, CARD_EDGE = BG, CARD_BG, CARD_BORDER
     CHIP_COLOR, CHIP_HOVER_COLOR, CHIP_EDGE = CHIP_BG, CHIP_HOVER, CHIP_BORDER
 
@@ -415,6 +416,10 @@ class Overview(G.Window):
         # Draws what _top_extra made room for
         return
 
+    def _extra_tips(self, r) -> list:
+        # Tooltips of what _top_extra made room for: [(r(rect), text)]
+        return []
+
     def _layout_card(self, hdc, mon: MonitorEntry, desk: DesktopEntry, rect, f_header, f_badge) -> Card:
         s = self.s
         x, y, w, h = rect
@@ -525,13 +530,13 @@ class Overview(G.Window):
                 N.dwm_update_thumbnail(t.thumb, True, inter, src)
 
     def _update_tooltips(self) -> None:
-        tools = []
         sc = self._scroll
 
         def r(rect):
             x, y, w, h = rect
             return (x, y - sc, x + w, y - sc + h)
 
+        tools = self._extra_tips(r)
         for c in self.cards:
             if c.trash:  # first, so it wins over the header band it sits in
                 tools.append((r(c.trash), L.t(self.TIP_TRASH)))
@@ -722,7 +727,7 @@ class Overview(G.Window):
             self._set_cursor()
             return
         h = self.hit(x, y)
-        hover = h[1] if h and h[0] in ("tile", "add", "trash") else None
+        hover = h[1] if h and h[0] in self.HOVER_KINDS else None
         if hover is not self._hover:
             self._hover = hover
             self.invalidate()

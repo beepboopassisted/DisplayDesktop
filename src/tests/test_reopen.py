@@ -24,6 +24,11 @@ R3 = (2100, 150, 3000, 850)      # display 2
 WHERE_WINDOWS_PUTS_IT = (300, 300, 1100, 900)  # display 1
 
 
+def at(place, size=(800, 600)):
+    # A window put back at a place: its top-left, the window's own size (default: WHERE_WINDOWS_PUTS_IT's)
+    return place[0], place[1], place[0] + size[0], place[1] + size[1]
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="ws-test-")
@@ -85,7 +90,7 @@ class UsersExamples(Base):
         b4 = self.browser(WHERE_WINDOWS_PUTS_IT)
         m.sync()
         self.assertEqual(self.where(m, b4), (D2, 0), "back on display 2")
-        self.assertEqual(self.rect(b4), R3, "at the closed window's position")
+        self.assertEqual(self.rect(b4), at(R3), "at the closed window's position")
         self.assertTrue(self.win.is_window_visible(b4))
         self.assertEqual((self.rect(b1), self.rect(b2)), (R1, R2), "the others untouched")
 
@@ -101,6 +106,23 @@ class UsersExamples(Base):
         self.assertEqual(m._instances.open[b4][1], 2)
 
 
+class Dialogs(Base):
+    def test_a_dialog_of_the_app_is_not_taken_for_a_closed_window(self):
+        # same program and window class as its main windows (as many frameworks make them)
+        m, b1, b2, b3 = self.three()
+        self.win.close(b3)
+        self.step(m)
+        dlg = self.win.add("Save As", rect=(400, 400, 800, 600), anchor=b1, **BROWSER)
+        m.sync()
+        self.step(m)
+        self.assertEqual(self.rect(dlg), (400, 400, 800, 600), "neither moved nor resized")
+        self.assertIsNone(self.where(m, dlg), "part of its window, not a window of its own")
+        self.assertNotIn(dlg, m._instances.open)
+        b4 = self.browser(WHERE_WINDOWS_PUTS_IT)
+        m.sync()
+        self.assertEqual((self.where(m, b4), self.rect(b4)), ((D2, 0), at(R3)), "#3's place still waits")
+
+
 class Numbers(Base):
     def test_the_lowest_free_number_first(self):
         m, b1, b2, b3 = self.three()
@@ -109,10 +131,10 @@ class Numbers(Base):
         self.step(m)
         n1 = self.browser(WHERE_WINDOWS_PUTS_IT)
         m.sync()
-        self.assertEqual((self.where(m, n1), self.rect(n1)), ((D1, 0), R2), "#2 first")
+        self.assertEqual((self.where(m, n1), self.rect(n1)), ((D1, 0), at(R2)), "#2 first")
         n2 = self.browser(WHERE_WINDOWS_PUTS_IT)
         m.sync()
-        self.assertEqual((self.where(m, n2), self.rect(n2)), ((D2, 0), R3), "then #3")
+        self.assertEqual((self.where(m, n2), self.rect(n2)), ((D2, 0), at(R3)), "then #3")
 
     def test_two_opening_together_take_the_numbers_oldest_first(self):
         m, b1, b2, b3 = self.three()
@@ -122,8 +144,8 @@ class Numbers(Base):
         n1 = self.browser(WHERE_WINDOWS_PUTS_IT)
         n2 = self.browser(WHERE_WINDOWS_PUTS_IT)
         m.sync()
-        self.assertEqual(self.rect(n1), R2)
-        self.assertEqual(self.rect(n2), R3)
+        self.assertEqual(self.rect(n1), at(R2))
+        self.assertEqual(self.rect(n2), at(R3))
 
     def test_a_window_with_no_closed_place_opens_where_windows_puts_it(self):
         m, b1, b2, b3 = self.three()
@@ -200,7 +222,7 @@ class Displays(Base):
         self.plug(m, scr)
         b4 = self.browser(WHERE_WINDOWS_PUTS_IT)
         m.sync()
-        self.assertEqual((self.where(m, b4), self.rect(b4)), ((D2, 0), R3))
+        self.assertEqual((self.where(m, b4), self.rect(b4)), ((D2, 0), at(R3)))
 
     def test_not_placed_while_displays_settle(self):
         m, b1, b2, b3 = self.three()
@@ -240,7 +262,7 @@ class States(Base):
         self.step(m)
         b3 = self.browser(WHERE_WINDOWS_PUTS_IT)
         m.sync()
-        self.assertEqual((self.where(m, b3), self.rect(b3)), ((D2, 0), R3))
+        self.assertEqual((self.where(m, b3), self.rect(b3)), ((D2, 0), at(R3)))
         self.assertEqual(self.win.windows[b3].show_cmd, 1, "normal, not minimized")
 
     def on_desktop_2(self):
@@ -333,7 +355,7 @@ class States(Base):
         m, n1, n2, n3 = self.whole_browser()
         m.sync()
         self.assertEqual([self.where(m, h) for h in (n1, n2, n3)], [(D1, 1), (D1, 0), (D1, 2)])
-        self.assertEqual([self.rect(h) for h in (n1, n2)], [R1, R2])
+        self.assertEqual([self.rect(h) for h in (n1, n2)], [at(R1), at(R2)])
 
     def test_a_whole_session_reopened_with_the_first_window_in_use(self):
         # The window in use goes back to its desktop, which its display then shows: the switch must not
@@ -343,7 +365,7 @@ class States(Base):
         m.sync()
         self.assertEqual(m.current_of(D1), 1, "display 1 shows #1's desktop")
         self.assertEqual([self.where(m, h) for h in (n1, n2, n3)], [(D1, 1), (D1, 0), (D1, 2)])
-        self.assertEqual([self.rect(h) for h in (n1, n2)], [R1, R2])
+        self.assertEqual([self.rect(h) for h in (n1, n2)], [at(R1), at(R2)])
         self.assertEqual([self.win.is_window_visible(h) for h in (n1, n2, n3)], [True, False, False])
         m.switch_to(D1, 0)
         self.assertTrue(self.win.is_window_visible(n2))
