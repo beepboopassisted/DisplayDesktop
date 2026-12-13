@@ -251,6 +251,23 @@ class States(Base):
         self.assertEqual(self.where(m, b3), (D2, 0))
         self.assertEqual(self.win.windows[b3].show_cmd, 3, "maximized")
 
+    def test_a_window_opening_maximized_on_another_display_goes_back_maximized(self):
+        # (a browser opens its next window maximized on the display it was started from: a placement never
+        # moves the frame of a window shown maximized already)
+        m = self.manager()
+        self.browser(R1)
+        b2 = self.browser(R3)
+        self.step(m)
+        self.win.set_placement(b2, self.placement(b2, N.SW_SHOWMAXIMIZED))
+        self.step(m)
+        self.win.close(b2)
+        self.step(m)
+        b3 = self.browser(WHERE_WINDOWS_PUTS_IT, show_cmd=3)
+        m.sync()
+        m.sync()
+        self.assertEqual(self.where(m, b3), (D2, 0))
+        self.assertTrue(self.win.is_zoomed(b3) and self.win.monitor_device_of_window(b3) == D2, "maximized on D2")
+
     def test_closed_minimized_reopens_normal(self):
         m = self.manager()
         b1 = self.browser(R1)

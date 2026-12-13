@@ -90,7 +90,9 @@ class FakeWin:
         if "rect" not in kw:
             l, t, _, _ = self.screen_list[monitor].work
             kw["rect"] = (l + 100, t + 100, l + 900, t + 700)
-        self.windows[h] = FakeWindow(title, **kw)
+        w = self.windows[h] = FakeWindow(title, **kw)
+        if w.show_cmd == 3 and w.frame is None:
+            w.frame = self._maximized_frame(w.rect)  # (opened maximized: its frame covers its display's work area)
         self.z.insert(0, h)
         return h
 
@@ -331,8 +333,14 @@ class FakeWin:
         if cmd == N.SW_HIDE:
             w.visible = False  # stays hidden, in the state it is in (maximized stays maximized)
             return True
+        shown_maximized = w.visible and w.show_cmd == 3 and w.frame is not None
         w.show_cmd = {N.SW_SHOWMAXIMIZED: 3, N.SW_SHOWMINNOACTIVE: 2}.get(cmd, 1)
-        w.frame = self._maximized_frame(w.rect) if w.show_cmd == 3 else None
+        if w.show_cmd != 3:
+            w.frame = None
+        elif not shown_maximized:
+            w.frame = self._maximized_frame(w.rect)
+        # (a window shown maximized already keeps its frame: Windows only stores the new restored position,
+        # checked on the real thing; hidden or not maximized, it maximizes anew)
         if w.holds_mode and not w.visible:
             w.mode_changes += 1  # (shown by a placement: WM_SHOWWINDOW too)
         w.visible = True  # SetWindowPlacement with a SHOW command shows the window

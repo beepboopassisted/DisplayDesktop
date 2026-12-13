@@ -741,8 +741,10 @@ class DesktopManager:
             # Moved hidden (only its restored position): its saved state is applied when it is shown,
             # by a placement, so a maximized window maximizes on the monitor it was placed on
             self._show_later[h] = SHOW_LATER.get(entry.ShowCmd, N.SW_SHOWNOACTIVATE)
-            if w.is_zoomed(h):
-                self._frame_onto(h, st.device)  # (its maximized frame stays where it was otherwise)
+        if w.is_zoomed(h):
+            # A placement never moves the frame of a window maximized already, hidden or shown (checked):
+            # it stayed maximized on its monitor, and a shown one was adopted back there by the next sync
+            self._frame_onto(h, st.device)
         if index == st.current:
             self._show_if_ours(h)
         return True
@@ -2285,8 +2287,9 @@ class DesktopManager:
         #   (rcNormalPosition) says where it goes when restored;
         # - a hidden window must stay hidden: show commands (restore, maximize) would show and
         #   activate a window of a desktop that is not on screen. A placement with SW_HIDE moves it
-        #   without showing it; a maximized one keeps its maximized state, and its maximized frame is
-        #   moved onto the target too (same border insets), so it shows maximized there later.
+        #   without showing it; a maximized one keeps its maximized state;
+        # - a placement never moves the frame of a window maximized already, hidden or shown (checked):
+        #   that frame is moved onto the target by hand (same border insets), so it is maximized there.
         # Not responding: only its frame is moved, asynchronously (a placement would wait on it).
         w = self._win
         if not w.is_window(h):
@@ -2306,7 +2309,7 @@ class DesktopManager:
             if src is None or dst is None or wp is None:
                 return
             visible, zoomed, iconic = w.is_window_visible(h), w.is_zoomed(h), w.is_iconic(h)
-            frame = w.get_window_rect(h) if zoomed and not visible else None
+            frame = w.get_window_rect(h) if zoomed else None
             dx, dy = self._workspace_shift(h, scr.values())  # the work areas are screen coordinates
             fitted = self._fit(self._shift(wp.rcNormalPosition.tup(), dx, dy), src.work, dst.work)
             wp.rcNormalPosition = N.RECT(*self._shift(fitted, -dx, -dy))
@@ -2316,7 +2319,7 @@ class DesktopManager:
             elif iconic:
                 wp.showCmd = N.SW_SHOWMINNOACTIVE
             elif zoomed:
-                wp.showCmd = N.SW_SHOWMAXIMIZED  # maximizes again on the monitor of its new position
+                wp.showCmd = N.SW_SHOWMAXIMIZED  # (stays maximized: its frame is moved below)
             else:
                 wp.showCmd = N.SW_SHOWNOACTIVATE
             w.set_placement(h, wp)

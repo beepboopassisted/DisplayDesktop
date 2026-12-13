@@ -625,6 +625,34 @@ class PlacedWhileHidden(Base):
         m.load_desktops()
         self.assertTrue(self.visible(a) and self.win.is_zoomed(a), "shown maximized as saved")
 
+    def test_load_moves_a_shown_maximized_window_onto_another_monitor_s_shown_desktop(self):
+        # (user's bug: a browser saved on Monitor 2, opened maximized on Monitor 1, stayed there: a placement
+        # never moves the frame of a window shown maximized already, and the next sync took it back to D1)
+        a = self.win.add("A", 0, rect=(100, 100, 900, 700), show_cmd=3)
+        m = self.manager()
+        m.sync()
+        self.saved_layout(0, "MON-B", N.SW_SHOWMAXIMIZED, (2000, 100, 2800, 700))  # D2's desktop 1, shown
+        m._layout._load_file()
+        m.load_desktops()
+        self.assertTrue(self.visible(a) and self.win.is_zoomed(a), "shown maximized")
+        self.assertEqual(self.win.windows[a].frame, (1920 - 8, -8, 3840 + 8, 1040 + 8), "covers D2's work area")
+        self.assertEqual(self.win.windows[a].rect, (2000, 100, 2800, 700), "restores on D2 too")
+        m.sync()
+        self.assertEqual((m.desktops_of(D1), m.desktops_of(D2)), ([[]], [[a]]), "and stays on D2's desktop")
+
+    def test_load_moves_a_shown_maximized_window_onto_another_monitor_s_hidden_desktop(self):
+        a = self.win.add("A", 0, rect=(100, 100, 900, 700), show_cmd=3)
+        m = self.manager()
+        m.sync()
+        self.saved_layout(1, "MON-B", N.SW_SHOWMAXIMIZED, (2000, 100, 2800, 700))  # D2's desktop 2, not shown
+        m._layout._load_file()
+        m.load_desktops()
+        self.assertFalse(self.visible(a))
+        self.assertEqual(m.desktops_of(D2), [[], [a]])
+        m.switch_to(D2, 1)
+        self.assertTrue(self.visible(a) and self.win.is_zoomed(a))
+        self.assertEqual(self.win.monitor_device_of_window(a), D2, "shown maximized on D2")
+
     def test_a_saved_normal_state_restores_a_window_hidden_maximized(self):
         a = self.win.add("A", 0, rect=(100, 100, 900, 700))
         self.win.show_window(a, N.SW_MAXIMIZE)
