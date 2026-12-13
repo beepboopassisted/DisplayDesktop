@@ -1,5 +1,5 @@
-"""The owner-drawn tray menu items (tray_menu.py): measured and drawn into an off-screen bitmap
-(nothing is shown on screen)."""
+# The owner-drawn tray menu items (tray_menu.py): measured and drawn into an off-screen bitmap
+# (nothing is shown on screen).
 from __future__ import annotations
 
 import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
@@ -28,7 +28,7 @@ def measure(p: TM.MenuPainter, item_id: int) -> tuple[int, int]:
 
 
 def render(p: TM.MenuPainter, item_id: int, w: int, h: int, hot: bool = False) -> list[list[int]]:
-    """Draws one item into a w x h bitmap; returns rows of 0xRRGGBB pixels."""
+    # Draws one item into a w x h bitmap; returns rows of 0xRRGGBB pixels.
     dc = G.CreateCompatibleDC(0)
     bmp, bits = G.create_dib(w, h)
     old = G.SelectObject(dc, bmp)
@@ -66,7 +66,7 @@ class MenuItems(unittest.TestCase):
         self.assertEqual(measure(big, PLAIN.id)[1], ph * 2, "sizes follow the monitor's DPI")
 
     def test_width_fits_the_text_snugly(self):
-        """No fixed minimum: the item is the text plus the insets (and the gap before a shortcut)."""
+        # No fixed minimum: the item is the text plus the insets (and the gap before a shortcut).
         dc = G.CreateCompatibleDC(0)
         try:
             label = self.p._width(dc, ARROW.label, self.p.font)

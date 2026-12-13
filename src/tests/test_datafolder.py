@@ -1,5 +1,5 @@
-"""datafolder.py (Settings > Settings Folder) on temp folders and a throw-away registry key: the real
-data folder and the real registry value are never touched."""
+# datafolder.py (Settings > Settings Folder) on temp folders and a throw-away registry key: the real
+# data folder and the real registry value are never touched.
 from __future__ import annotations
 
 import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
@@ -35,7 +35,7 @@ def read(folder, name):
 
 
 def own(name: str) -> str:
-    """The test's own data file `name` (in the current format: never upgraded when read)."""
+    # The test's own data file `name` (in the current format: never upgraded when read).
     return f'{{"file":"{name}","Format":{paths.FORMAT}}}'
 
 
@@ -1081,7 +1081,7 @@ class Folder(unittest.TestCase):
 
 
 class ManagerFollows(unittest.TestCase):
-    """The running app keeps writing to the new folder after a move (DesktopManager.relocate)."""
+    # The running app keeps writing to the new folder after a move (DesktopManager.relocate).
 
     def test_every_file_is_written_to_the_new_folder(self):
         tmp = tempfile.mkdtemp(prefix="dd-folder-")
@@ -1109,8 +1109,8 @@ class ManagerFollows(unittest.TestCase):
         self.assertNotIn(JOURNAL_FILE, os.listdir(new), "the journal is removed in the new folder")
 
     def test_windows_hidden_by_a_run_that_fell_back_come_back_at_the_next_start(self):
-        """Start 1 can't reach the chosen folder (drive missing), uses the default one, hides windows
-        and is killed. Start 2 can reach the chosen folder again: it still finds start 1's journal."""
+        # Start 1 can't reach the chosen folder (drive missing), uses the default one, hides windows
+        # and is killed. Start 2 can reach the chosen folder again: it still finds start 1's journal.
         tmp = tempfile.mkdtemp(prefix="dd-folder-")
         self.addCleanup(shutil.rmtree, tmp, True)
         default, chosen = os.path.join(tmp, "Default"), os.path.join(tmp, "Chosen")

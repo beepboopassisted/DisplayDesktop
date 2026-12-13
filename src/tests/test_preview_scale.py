@@ -1,5 +1,5 @@
-"""Preview downscale: WIC's Fant scaler (area averaging) over the captured pixels, into the 24-bit preview; the
-same look as GDI's HALFTONE StretchBlt, which stays the fallback. Real WIC and GDI on synthetic images."""
+# Preview downscale: WIC's Fant scaler (area averaging) over the captured pixels, into the 24-bit preview; the
+# same look as GDI's HALFTONE StretchBlt, which stays the fallback. Real WIC and GDI on synthetic images.
 from __future__ import annotations
 
 import ctypes
@@ -12,7 +12,7 @@ from src import snapshots as S
 
 
 def dib32(w, h, pixel):
-    """A 32-bit top-down DIB filled by pixel(x, y) -> (b, g, r)."""
+    # A 32-bit top-down DIB filled by pixel(x, y) -> (b, g, r).
     hbm, bits = G.create_dib(w, h, 32)
     raw = bytearray(w * h * 4)
     for y in range(h):
@@ -145,8 +145,8 @@ class Fallback(unittest.TestCase):
 
 
 class NoCopy(unittest.TestCase):
-    """WIC reads the capture through our own IWICBitmapSource (rows copied on request): never a copy of the
-    whole capture (CreateBitmapFromMemory: +33 MB for a 4K window)."""
+    # WIC reads the capture through our own IWICBitmapSource (rows copied on request): never a copy of the
+    # whole capture (CreateBitmapFromMemory: +33 MB for a 4K window).
 
     def test_no_whole_capture_copy(self):
         import inspect
@@ -189,8 +189,8 @@ class NoCopy(unittest.TestCase):
 
 
 class Take(unittest.TestCase):
-    """take(): WIC on the worker thread (the crop of the visible frame, the capture's stride), HALFTONE on the
-    main thread (no WIC setup on a switch's key path) and whenever WIC fails, also by raising."""
+    # take(): WIC on the worker thread (the crop of the visible frame, the capture's stride), HALFTONE on the
+    # main thread (no WIC setup on a switch's key path) and whenever WIC fails, also by raising.
     W, H, FRAME = 600, 400, (7, 0, 593, 393)
 
     def setUp(self):

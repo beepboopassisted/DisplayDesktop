@@ -1,8 +1,7 @@
-"""Tray icon and menu, global shortcuts, the sync timer (every second) and the slide animation.
-
-All hidden windows are restored on Exit, on sign-out/shutdown (WM_ENDSESSION), on the quit event
-(`--quit`, run.cmd Stop) and on any unhandled error.
-"""
+# Tray icon and menu, global shortcuts, the sync timer (every second) and the slide animation.
+#
+# All hidden windows are restored on Exit, on sign-out/shutdown (WM_ENDSESSION), on the quit event
+# (`--quit`, run.cmd Stop) and on any unhandled error.
 from __future__ import annotations
 
 import ctypes
@@ -74,20 +73,21 @@ UPDATE_NOTE = os.path.join(".update", "updateFailed.txt")  # (in the data folder
 
 
 class StartCancelled(Exception):
-    """The key popup at start was cancelled: the app ends before anything is hidden."""
+    # The key popup at start was cancelled: the app ends before anything is hidden.
+    pass
 
 
 def _with_default(folder: str) -> list[str]:
-    """`folder`, then the default folder (a fallback journal may be there) unless it is the same or
-    in test mode."""
+    # `folder`, then the default folder (a fallback journal may be there) unless it is the same or
+    # in test mode.
     default = datafolder.default_folder()
     return [folder] if is_test_mode() or datafolder.same(default, folder) else [folder, default]
 
 
 def unlock_at_start() -> bool:
-    """Encrypt Settings: the folder in use (or the default folder, where a fallback journal may be)
-    holds encrypted files: the key remembered on this PC opens them, or the key popup asks (modal:
-    before anything is read or hidden). False: cancelled. No encrypted files: nothing to do."""
+    # Encrypt Settings: the folder in use (or the default folder, where a fallback journal may be)
+    # holds encrypted files: the key remembered on this PC opens them, or the key popup asks (modal:
+    # before anything is read or hidden). False: cancelled. No encrypted files: nothing to do.
     folder = paths.data_dir()
     locked = [f for f in _with_default(folder) if crypto.folder_encrypted(f)]
     if not locked:
@@ -112,7 +112,7 @@ def unlock_at_start() -> bool:
 
 
 def recovery_report(folder: str, problem: str = "", skip=(), journals=None):
-    """Recovery's report (recovery.build) for `folder`, the folder in use."""
+    # Recovery's report (recovery.build) for `folder`, the folder in use.
     from . import recovery
     return recovery.build(folder, problem, skip, journals)
 
@@ -120,21 +120,21 @@ def recovery_report(folder: str, problem: str = "", skip=(), journals=None):
 def resolve_unreadable_files(folder: str, icon: int = 0, skip: set | None = None, forced: bool = False,
                              restorer=None, problem: str = "", journals=None, on_key=None, on_folder=None,
                              can_quit: bool = True) -> bool:
-    """Recovery, modal: for settings files in `folder` (and, for the app's own folder, the default
-    folder's) that can't be read at all (damaged, junk, or of a newer format; never expected: a hacked
-    file, or an older version installed again, from a backup or on a new computer), or on request
-    (`forced`: `--recovery`, before anything is read or hidden). The report says what is wrong with
-    each file (a newer version's: "check for updates", a link); the user chooses: Quit (returns
-    False), Recreate Files (they are deleted and start fresh: True), another settings folder (its
-    Apply checks it first; then Recovery again, for that folder), or, with no such files,
-    Continue (True). Never converted back nor repaired. `restorer`: what Restore Hidden Windows uses
-    (a DesktopManager, or a StartRestorer before one exists); `problem`, `journals`, `on_key`,
-    `on_folder` (the tray's folder_changed; None before the tray runs): see recovery.build and
-    RecoveryWindow. No such files and not `forced`: True, nothing asked. `skip` (normcased paths)
-    holds the files never asked about again this run (added here): one Recreate could not delete
-    (read as damaged and written fresh by its own writer), and those of a question that could not be
-    shown (no screen: the app goes on, never Quits unasked). `can_quit` False (opened from Settings):
-    Close in Quit's place, so the answer is never Quit."""
+    # Recovery, modal: for settings files in `folder` (and, for the app's own folder, the default
+    # folder's) that can't be read at all (damaged, junk, or of a newer format; never expected: a hacked
+    # file, or an older version installed again, from a backup or on a new computer), or on request
+    # (`forced`: `--recovery`, before anything is read or hidden). The report says what is wrong with
+    # each file (a newer version's: "check for updates", a link); the user chooses: Quit (returns
+    # False), Recreate Files (they are deleted and start fresh: True), another settings folder (its
+    # Apply checks it first; then Recovery again, for that folder), or, with no such files,
+    # Continue (True). Never converted back nor repaired. `restorer`: what Restore Hidden Windows uses
+    # (a DesktopManager, or a StartRestorer before one exists); `problem`, `journals`, `on_key`,
+    # `on_folder` (the tray's folder_changed; None before the tray runs): see recovery.build and
+    # RecoveryWindow. No such files and not `forced`: True, nothing asked. `skip` (normcased paths)
+    # holds the files never asked about again this run (added here): one Recreate could not delete
+    # (read as damaged and written fresh by its own writer), and those of a question that could not be
+    # shown (no screen: the app goes on, never Quits unasked). `can_quit` False (opened from Settings):
+    # Close in Quit's place, so the answer is never Quit.
     skip = set() if skip is None else skip
     found = hold_unreadable_files(folder, skip)
     if not found and not forced:
@@ -168,11 +168,11 @@ def resolve_unreadable_files(folder: str, icon: int = 0, skip: set | None = None
 
 
 def recreate_files(folder: str, bad=(), skip: set | None = None) -> None:
-    """Recovery's Recreate Files: every settings file of the folder is removed and made new. One
-    that can be read is written again at once with what it holds (nothing is lost); one that can't
-    (`bad`, or failing now) is removed, and its writer makes it new from what the app knows. The crash
-    record is never touched. A file that can't be removed (held, read-only) goes in `skip` (read as
-    damaged, never asked about again)."""
+    # Recovery's Recreate Files: every settings file of the folder is removed and made new. One
+    # that can be read is written again at once with what it holds (nothing is lost); one that can't
+    # (`bad`, or failing now) is removed, and its writer makes it new from what the app knows. The crash
+    # record is never touched. A file that can't be removed (held, read-only) goes in `skip` (read as
+    # damaged, never asked about again).
     bad_set = {os.path.normcase(p) for p in bad}
     for name in paths.ASKED_FILES:
         p = os.path.join(folder, name)
@@ -197,17 +197,17 @@ def recreate_files(folder: str, bad=(), skip: set | None = None) -> None:
 
 
 def _release_kept(folder: str) -> None:
-    """Answered: no file of the folders asked about is kept any longer."""
+    # Answered: no file of the folders asked about is kept any longer.
     folders = _with_default(folder)
     paths.kept.difference_update([k for k in paths.kept
                                   if any(datafolder.same(os.path.dirname(k), f) for f in folders)])
 
 
 def hold_unreadable_files(folder: str, skip: set) -> list[str]:
-    """The files resolve_unreadable_files asks about (not in `skip`), kept from now on
-    (`paths.kept`: never written over) until the answer. Only the folder in use: another folder's
-    settings files (the default folder's, left behind by a move) are never read, so never asked
-    about (a move away from them would otherwise bring the same question back)."""
+    # The files resolve_unreadable_files asks about (not in `skip`), kept from now on
+    # (`paths.kept`: never written over) until the answer. Only the folder in use: another folder's
+    # settings files (the default folder's, left behind by a move) are never read, so never asked
+    # about (a move away from them would otherwise bring the same question back).
     found = [p for p in paths.unreadable_files(folder) if os.path.normcase(p) not in skip]
     paths.kept.update(os.path.normcase(p) for p in found)
     return found
@@ -246,7 +246,7 @@ INFINITE = 0xFFFFFFFF
 
 
 def create_app_icon() -> int:
-    """32x32 icon: two blue rectangles (two desktops side by side)."""
+    # 32x32 icon: two blue rectangles (two desktops side by side).
     w = h = 32
     hbm, bits = G.create_dib(w, h)
     px = (ctypes.c_uint32 * (w * h)).from_address(bits)
@@ -266,8 +266,7 @@ def create_app_icon() -> int:
 
 class TrayApp(G.Window):
     def __init__(self, recovery: bool = False):
-        """`recovery` (`--recovery`, `run recovery`, or Exit's "Start in Recovery next time" the last
-        time: one start only): Recovery first, before anything is hidden."""
+        # `recovery` (`--recovery`, `run recovery`): Recovery first, before anything is hidden.
         super().__init__()
         self.exiting = False   # set first thing when the app ends: no more syncs, switches or commands
         self._options_owed = False  # a folder move's options wait until its settings can be read
@@ -314,18 +313,18 @@ class TrayApp(G.Window):
             raise
 
     def _recover_crashed_run(self) -> None:
-        """Quit in Recovery at start, before anything runs: a crashed run's windows (its journals)
-        are still shown first (the manager's start reads them), then it ends at once, hiding nothing."""
+        # Quit in Recovery at start, before anything runs: a crashed run's windows (its journals)
+        # are still shown first (the manager's start reads them), then it ends at once, hiding nothing.
         try:
             DesktopManager(win=window_api()).end()
         except Exception as exc:  # noqa: BLE001 - the quit goes on; the next start reads the journals
             console.log(f"Recovery Quit: crashed run's windows not shown ({type(exc).__name__}: {exc}).")
 
     def _abort_start(self) -> None:
-        """Startup failed after windows may have been hidden: show them all again, stop the quit
-        watcher (it would otherwise keep waiting on the shared quit event while the error box is
-        open, and could take a `run stop` meant for a new copy) and any slide the first sync started,
-        remove the tray icon and the window (main() then reports the error)."""
+        # Startup failed after windows may have been hidden: show them all again, stop the quit
+        # watcher (it would otherwise keep waiting on the shared quit event while the error box is
+        # open, and could take a `run stop` meant for a new copy) and any slide the first sync started,
+        # remove the tray icon and the window (main() then reports the error).
         for step in (self.mgr.end,
                      lambda: setattr(paths, "on_write_failed", None),
                      lambda: setattr(crypto, "on_locked", None),
@@ -394,7 +393,7 @@ class TrayApp(G.Window):
             G.PostMessageW(self.hwnd, WM_APP_UPDATE_FAILED, 0, 0)
 
     def tell_update_failed(self) -> None:
-        """The last Update Now failed (the helper's updateFailed.txt): told once, then removed."""
+        # The last Update Now failed (the helper's updateFailed.txt): told once, then removed.
         from . import selfupdate
         found = selfupdate.take_failure()
         if found:
@@ -406,11 +405,11 @@ class TrayApp(G.Window):
     # ------------------------------------------------------------ files that can't be read at all
 
     def _unreadable_found(self, path: str) -> bool:
-        """paths.on_unreadable: a data file that can't be read at all was read (replaced by hand, another
-        folder's): the question, once at a time (posted: reads happen anywhere). Returns whether a
-        question covers the file (then kept, never written over, until the answer); not covered (a
-        journal of another name, a skipped file, exiting, another folder while one is open): the
-        reader treats it as damaged itself."""
+        # paths.on_unreadable: a data file that can't be read at all was read (replaced by hand, another
+        # folder's): the question, once at a time (posted: reads happen anywhere). Returns whether a
+        # question covers the file (then kept, never written over, until the answer); not covered (a
+        # journal of another name, a skipped file, exiting, another folder while one is open): the
+        # reader treats it as damaged itself.
         if self.exiting or not self.hwnd or \
                 os.path.normcase(path) in self._unreadable_skip or os.path.basename(path) not in paths.ASKED_FILES:
             return False
@@ -426,9 +425,9 @@ class TrayApp(G.Window):
         return True
 
     def ask_unreadable(self, problem: str = "", forced: bool = False, can_quit: bool = True) -> None:
-        """Recovery, modal, for files that can't be read at all (posted by _unreadable_found, or
-        from open_recovery): Recreate Files → read afresh; Quit → the app ends (`can_quit` False,
-        from Settings: Close instead, the app goes on)."""
+        # Recovery, modal, for files that can't be read at all (posted by _unreadable_found, or
+        # from open_recovery): Recreate Files → read afresh; Quit → the app ends (`can_quit` False,
+        # from Settings: Close instead, the app goes on).
         self._asking_unreadable = True
         try:
             if self.exiting:
@@ -454,10 +453,10 @@ class TrayApp(G.Window):
                 G.PostMessageW(self.hwnd, WM_APP_PROBLEM, pending, 0)
 
     def open_recovery(self, kind: int = 0, forced: bool = False, can_quit: bool = True) -> None:
-        """Recovery for a folder problem (PROBLEM_*), a crash record that can't be read, or on
-        request (`forced`: `run recovery`, Settings' Recovery button). Files that can't be read at all
-        make it the modal choice (ask_unreadable); otherwise it stays open beside the app (Continue
-        closes it). `can_quit` False (from Settings): Close instead of Quit, it never ends the app."""
+        # Recovery for a folder problem (PROBLEM_*), a crash record that can't be read, or on
+        # request (`forced`: `run recovery`, Settings' Recovery button). Files that can't be read at all
+        # make it the modal choice (ask_unreadable); otherwise it stays open beside the app (Continue
+        # closes it). `can_quit` False (from Settings): Close instead of Quit, it never ends the app.
         if self.exiting:
             return
         if self._asking_unreadable:  # (one is open or posted: a folder problem is told in it or after it)
@@ -504,8 +503,8 @@ class TrayApp(G.Window):
     # ------------------------------------------------------------ Encrypt Settings
 
     def _key_needed(self, path: str) -> None:
-        """crypto.on_locked: a file is ours (encrypted) and no known key opens it: the key popup, once
-        at a time (posted: reads happen anywhere, even inside a message box's loop)."""
+        # crypto.on_locked: a file is ours (encrypted) and no known key opens it: the key popup, once
+        # at a time (posted: reads happen anywhere, even inside a message box's loop).
         if self.exiting or self._asking_key or not self.hwnd:
             return
         self._asking_key = True
@@ -523,9 +522,9 @@ class TrayApp(G.Window):
             self._asking_key = False
 
     def key_entered(self, folder: str, key: str) -> bool:
-        """A key typed (the popup, Try Key): whether it opens the folder's encrypted files. If it
-        does, it is tried on every file from now on; for the folder in use it becomes the key (its
-        files are encrypted with it: new ones are too), and what could not be read is read now."""
+        # A key typed (the popup, Try Key): whether it opens the folder's encrypted files. If it
+        # does, it is tried on every file from now on; for the folder in use it becomes the key (its
+        # files are encrypted with it: new ones are too), and what could not be read is read now.
         if not crypto.unlocks(folder, key):
             return False
         crypto.add_key(key)
@@ -538,8 +537,8 @@ class TrayApp(G.Window):
         return True
 
     def recreate_all(self) -> None:
-        """Recovery's Recreate Files with nothing wrong: every settings file of the folder in use is
-        removed and made new with what it holds (recreate_files)."""
+        # Recovery's Recreate Files with nothing wrong: every settings file of the folder in use is
+        # removed and made new with what it holds (recreate_files).
         if self.exiting or self._asking_unreadable:
             return
         recreate_files(datafolder.current(), skip=self._unreadable_skip)
@@ -547,7 +546,7 @@ class TrayApp(G.Window):
         self.reread()
 
     def reread(self) -> None:
-        """Files that could not be read (encrypted, the key typed only now) are read again at once."""
+        # Files that could not be read (encrypted, the key typed only now) are read again at once.
         paths._read_next.clear()  # (no throttle: read at once)
         settings.retry()
         self._options_owed = True  # (the options follow the settings just read, at the next sync)
@@ -560,8 +559,8 @@ class TrayApp(G.Window):
             window.refresh_options()
 
     def set_encryption(self, key: str | None, on: bool, remember: bool) -> bool:
-        """Settings > Encrypt Settings: every data file rewritten encrypted with `key` (on; also a new
-        key) or plain (off). The key is remembered on this PC or not (Remember Key)."""
+        # Settings > Encrypt Settings: every data file rewritten encrypted with `key` (on; also a new
+        # key) or plain (off). The key is remembered on this PC or not (Remember Key).
         folder = datafolder.current()
         before = (crypto.key(), crypto.enabled)
         crypto.use(key if on else crypto.key(), on)
@@ -579,16 +578,16 @@ class TrayApp(G.Window):
         return True
 
     def set_remember(self, on: bool) -> bool:
-        """Settings > Remember Key: the key in use stored on this PC (protected by Windows) or not."""
+        # Settings > Remember Key: the key in use stored on this PC (protected by Windows) or not.
         done = crypto.remember(crypto.key() if on else None)
         console.log(f"Remember Key: {'on' if on and done else 'off'}.")
         return on if done else not on
 
     def folder_changed(self, folder: str) -> bool:
-        """Settings > Settings Folder moved the data (datafolder.move_to): the manager's files point
-        there, the settings still known are written there if they could not be copied, and the
-        settings that act at once follow the folder's (its own data may have been chosen). Returns
-        whether the manager's journal is written there (move_to keeps the old one otherwise)."""
+        # Settings > Settings Folder moved the data (datafolder.move_to): the manager's files point
+        # there, the settings still known are written there if they could not be copied, and the
+        # settings that act at once follow the folder's (its own data may have been chosen). Returns
+        # whether the manager's journal is written there (move_to keeps the old one otherwise).
         # Encrypt Settings follows the folder's files: encrypted there (ours copied, or its own) or not
         crypto.use(crypto.key(), crypto.folder_encrypted(folder))
         # Its files that can't be read at all: kept (never written over) before the manager moves there,
@@ -637,8 +636,8 @@ class TrayApp(G.Window):
 
     @staticmethod
     def _machine_code() -> None:
-        """Machine-code Scan follows the setting; one that can't be used (not x64, the code can't be
-        made) is stored off, so the checkbox shows what is in use."""
+        # Machine-code Scan follows the setting; one that can't be used (not x64, the code can't be
+        # made) is stored off, so the checkbox shows what is in use.
         want = bool(settings.get("MachineCode"))
         if N.set_machine_code(want) != want:
             settings.set("MachineCode", False)
@@ -661,7 +660,7 @@ class TrayApp(G.Window):
             console.log(f"Windows' restart apps option: {exc}")
 
     def _apply_options(self) -> None:
-        """The settings that act at once follow the stored ones (after a folder move)."""
+        # The settings that act at once follow the stored ones (after a folder move).
         for step in (lambda: TrayApp._settle_times(self), TrayApp._follow_auto_restore,
                      TrayApp._machine_code,
                      lambda: self.mgr.set_previews(settings.get("Previews")),
@@ -721,7 +720,7 @@ class TrayApp(G.Window):
 
     @staticmethod
     def menu_items() -> list[TM.Item | None]:
-        """The tray menu, top to bottom (None = separator)."""
+        # The tray menu, top to bottom (None = separator).
         keys = L.t("menu.keys")
         return [
             TM.Item(ID_OVERVIEW, L.t("menu.overview"), keys, "up"),
@@ -761,7 +760,7 @@ class TrayApp(G.Window):
             self.run_command(cmd)
 
     def _confirm(self, key: str) -> bool:
-        """Yes/No question; "No" is the default."""
+        # Yes/No question; "No" is the default.
         answer = G.message_box(L.t(key), G.MB_YESNO | G.MB_ICONQUESTION | G.MB_DEFBUTTON2)
         return answer == G.IDYES and not self.exiting
 
@@ -894,8 +893,8 @@ class TrayApp(G.Window):
                     f"(Desktop {info.global_number}).")
 
     def _sync_pace(self) -> None:
-        """The sync timer: every SYNC_INTERVAL_MS, or SETTLE_SYNC_MS while windows are settling (their app may
-        still move them within Auto-Restore Applications's delay: each sync puts them back)."""
+        # The sync timer: every SYNC_INTERVAL_MS, or SETTLE_SYNC_MS while windows are settling (their app may
+        # still move them within Auto-Restore Applications's delay: each sync puts them back).
         ms = SETTLE_SYNC_MS if self.mgr.settling else SYNC_INTERVAL_MS
         if ms != self._sync_ms:
             self._sync_ms = ms
@@ -989,10 +988,10 @@ class TrayApp(G.Window):
     # ------------------------------------------------------------ exit and errors
 
     def on_fatal(self, exc: BaseException) -> None:
-        """Any unhandled error: stop everything, record and restore the windows, tell the user, exit.
-        Nothing runs while the error message is open (its message loop would otherwise still deliver
-        the sync timer and the shortcut keys: a sync would merge the restored windows into the shown
-        desktops and record that, and a shortcut could hide windows again)."""
+        # Any unhandled error: stop everything, record and restore the windows, tell the user, exit.
+        # Nothing runs while the error message is open (its message loop would otherwise still deliver
+        # the sync timer and the shortcut keys: a sync would merge the restored windows into the shown
+        # desktops and record that, and a shortcut could hide windows again).
         if self._fatal:
             return
         self._fatal = True
@@ -1020,9 +1019,9 @@ class TrayApp(G.Window):
         self.exit()
 
     def _stop_and_restore(self) -> None:
-        """The first part of every ending: stop the timer, the quit watcher, the shortcut keys, the
-        overview, Settings and the animations; take the last snapshot (the next start puts it all
-        back); then show every hidden window. The manager refuses any change after that."""
+        # The first part of every ending: stop the timer, the quit watcher, the shortcut keys, the
+        # overview, Settings and the animations; take the last snapshot (the next start puts it all
+        # back); then show every hidden window. The manager refuses any change after that.
         if self.exiting:
             return
         self.exiting = True
@@ -1047,8 +1046,8 @@ class TrayApp(G.Window):
                 pass
 
     def exit(self, session_end: bool = False) -> None:
-        """Ends the app: one last snapshot of where every window and desktop is (the next start
-        puts it all back), then every hidden window is shown."""
+        # Ends the app: one last snapshot of where every window and desktop is (the next start
+        # puts it all back), then every hidden window is shown.
         if self._ended:
             return
         self._ended = True

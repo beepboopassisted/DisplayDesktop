@@ -1,12 +1,11 @@
-"""Last-seen images of windows, used as previews in the overview for windows on inactive desktops.
-Windows cannot draw live previews of hidden windows, so each window is captured (PrintWindow) just
-before it is hidden. Images are scaled down (longest side 480 px) and kept in memory only: never
-written to disk or sent anywhere.
-
-Captures are taken in the background (`refresh`: one worker thread, one window at a time), so a
-switch rarely waits on one: the manager decides which windows and when, and installs the results on
-its own thread (`collect`); the store itself is only changed on that thread.
-"""
+# Last-seen images of windows, used as previews in the overview for windows on inactive desktops.
+# Windows cannot draw live previews of hidden windows, so each window is captured (PrintWindow) just
+# before it is hidden. Images are scaled down (longest side 480 px) and kept in memory only: never
+# written to disk or sent anywhere.
+#
+# Captures are taken in the background (`refresh`: one worker thread, one window at a time), so a
+# switch rarely waits on one: the manager decides which windows and when, and installs the results on
+# its own thread (`collect`); the store itself is only changed on that thread.
 from __future__ import annotations
 
 import ctypes
@@ -43,14 +42,14 @@ _wic_api = None
 
 
 class _Source(ctypes.Structure):
-    """Our IWICBitmapSource: its vtable, then the capture's crop it serves (pixels, row stride, size)."""
+    # Our IWICBitmapSource: its vtable, then the capture's crop it serves (pixels, row stride, size).
     _fields_ = [("vtbl", ctypes.c_void_p), ("bits", ctypes.c_void_p), ("stride", ctypes.c_ssize_t),
                 ("w", ctypes.c_int), ("h", ctypes.c_int)]
 
 
 def _source_copy_pixels(this, prc, stride, size, buf) -> int:
-    """IWICBitmapSource::CopyPixels: the rows WIC asks for, copied from the capture (never outside it, never
-    past the caller's buffer)."""
+    # IWICBitmapSource::CopyPixels: the rows WIC asks for, copied from the capture (never outside it, never
+    # past the caller's buffer).
     try:
         src = _Source.from_address(this)
         if prc:
@@ -70,9 +69,9 @@ def _source_copy_pixels(this, prc, stride, size, buf) -> int:
 
 
 def _wic_calls():
-    """The COM calls used, by vtable slot (made once): factory CreateFormatConverter 10, CreateBitmapScaler 11;
-    scaler/converter Initialize 8, CopyPixels 7; Release 2; the GUIDs; and _Source's vtable (callbacks shared
-    by every capture and thread: they keep no state of their own)."""
+    # The COM calls used, by vtable slot (made once): factory CreateFormatConverter 10, CreateBitmapScaler 11;
+    # scaler/converter Initialize 8, CopyPixels 7; Release 2; the GUIDs; and _Source's vtable (callbacks shared
+    # by every capture and thread: they keep no state of their own).
     global _wic_api
     if _wic_api is None:
         from ctypes import POINTER, WINFUNCTYPE, c_double, c_int, c_long, c_uint, c_ulong, c_void_p
@@ -82,7 +81,7 @@ def _wic_calls():
         pf32 = GUID.of(PF_32BGR)
 
         def guarded(fn):
-            """A COM callback that never reports success after a Python error (ctypes would return 0: S_OK)."""
+            # A COM callback that never reports success after a Python error (ctypes would return 0: S_OK).
             def call(*args):
                 try:
                     return fn(*args)
@@ -151,7 +150,7 @@ def _call(obj: int, name: str, *args):
 
 
 def _wic_factory() -> int:
-    """This thread's WIC factory (0: WIC can't be used: the HALFTONE StretchBlt then)."""
+    # This thread's WIC factory (0: WIC can't be used: the HALFTONE StretchBlt then).
     f = getattr(_wic, "factory", None)
     if f is None:
         f = 0
@@ -172,8 +171,8 @@ def _wic_factory() -> int:
 
 
 def wic_release() -> None:
-    """Ends this thread's WIC (its factory, and COM if it was started for it). For a thread that ends; the
-    preview worker keeps its own for the app's life."""
+    # Ends this thread's WIC (its factory, and COM if it was started for it). For a thread that ends; the
+    # preview worker keeps its own for the app's life.
     f = getattr(_wic, "factory", None)
     if f:
         _call(f, "release")
@@ -184,9 +183,9 @@ def wic_release() -> None:
 
 
 def wic_scale(bits: int, stride: int, crop, dst_bits: int, dw: int, dh: int) -> bool:
-    """Downscales the crop (x, y, w, h) of a 32-bit capture (`bits`, `stride` bytes a row) into a 24-bit
-    top-down DIB's pixels (`dst_bits`, dw x dh), reading the capture in place. False (nothing written that
-    is used) when WIC can't."""
+    # Downscales the crop (x, y, w, h) of a 32-bit capture (`bits`, `stride` bytes a row) into a 24-bit
+    # top-down DIB's pixels (`dst_bits`, dw x dh), reading the capture in place. False (nothing written that
+    # is used) when WIC can't.
     f = _wic_factory()
     if not f:
         return False
@@ -221,8 +220,8 @@ class Shot:
 
 
 def _looks_blank(bits: int, stride_px: int, crop) -> bool:
-    """Some apps answer PrintWindow with an all-black (or empty) image; treat it as no preview.
-    Samples an 8x8 grid. Alpha is ignored: GDI rendering leaves it 0 even for real content."""
+    # Some apps answer PrintWindow with an all-black (or empty) image; treat it as no preview.
+    # Samples an 8x8 grid. Alpha is ignored: GDI rendering leaves it 0 even for real content.
     left, top, w, h = crop
     steps = 8
     buf = ctypes.cast(bits, ctypes.POINTER(ctypes.c_uint32))
@@ -250,12 +249,12 @@ class WindowSnapshots:
         return self._shots.get(h)
 
     def failed_recently(self, h: int, within_s: float) -> bool:
-        """The window's last capture, less than `within_s` ago, gave no preview."""
+        # The window's last capture, less than `within_s` ago, gave no preview.
         t = self._failed.get(h)
         return t is not None and time.monotonic() - t < within_s
 
     def capture(self, h: int) -> None:
-        """Captures the window's current content now. Minimized and hung windows are skipped."""
+        # Captures the window's current content now. Minimized and hung windows are skipped.
         self._store(h, self.take(h))
 
     def _store(self, h: int, shot: Shot | None) -> None:
@@ -269,8 +268,8 @@ class WindowSnapshots:
         self._shots[h] = shot
 
     def refresh(self, hs: list[int]) -> None:
-        """Background: captures these windows one by one on the worker thread (replaces the list not
-        taken yet). The results wait for `collect`."""
+        # Background: captures these windows one by one on the worker thread (replaces the list not
+        # taken yet). The results wait for `collect`.
         with self._lock:
             self._wanted = list(hs)
         if hs:
@@ -280,12 +279,12 @@ class WindowSnapshots:
             self._wake.set()
 
     def hold(self, seconds: float) -> None:
-        """No background capture starts for that long (a slide: its frames must not wait on DWM)."""
+        # No background capture starts for that long (a slide: its frames must not wait on DWM).
         self._hold_until = max(self._hold_until, time.perf_counter() + seconds)
 
     def collect(self, keep) -> None:
-        """Installs the background captures finished so far for which keep(h, started) is true (the
-        window was not hidden meanwhile: a capture of a window being hidden can be half drawn)."""
+        # Installs the background captures finished so far for which keep(h, started) is true (the
+        # window was not hidden meanwhile: a capture of a window being hidden can be half drawn).
         with self._lock:
             done, self._done = self._done, []
         for h, started, shot in done:
@@ -313,9 +312,9 @@ class WindowSnapshots:
             time.sleep(REFRESH_GAP_S)
 
     def take(self, h: int) -> Shot | None:
-        """The window's current content as a new preview (None: minimized, hung, blank or failed).
-        Any thread. Off the main thread it scales with WIC, which keeps a WIC factory and COM (STA) on that
-        thread for its life: a thread that ends calls `wic_release()` first (the preview worker never ends)."""
+        # The window's current content as a new preview (None: minimized, hung, blank or failed).
+        # Any thread. Off the main thread it scales with WIC, which keeps a WIC factory and COM (STA) on that
+        # thread for its life: a thread that ends calls `wic_release()` first (the preview worker never ends).
         if not N.is_window_visible(h) or N.is_iconic(h) or N.is_hung(h):
             return None
         wr, fr = N.get_window_rect(h), N.get_visible_frame(h)
@@ -381,7 +380,7 @@ class WindowSnapshots:
             G.DeleteDC(mem)
 
     def purge(self, is_window=N.is_window) -> None:
-        """Forgets snapshots of windows that no longer exist."""
+        # Forgets snapshots of windows that no longer exist.
         for h in [h for h in self._shots if not is_window(h)]:
             G.DeleteObject(self._shots.pop(h).hbm)
         for h in [h for h in self._failed if not is_window(h)]:

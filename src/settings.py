@@ -1,12 +1,11 @@
-"""settings.json in the data folder. Only values that differ from the defaults are stored, so with
-every setting at its default there is no file. A damaged file or a value of the wrong type counts as
-the default. Written atomically (paths.write_json).
-
-The values last read or written are also kept in memory (`_known`): while the data folder can't be
-reached (paths.failed) they are used instead of the disk (no blocking reads, no settings lost), and
-`write_if_missing` writes them to a new folder that has no settings file (a move away from a folder
-that could not be read copies nothing).
-"""
+# settings.json in the data folder. Only values that differ from the defaults are stored, so with
+# every setting at its default there is no file. A damaged file or a value of the wrong type counts as
+# the default. Written atomically (paths.write_json).
+#
+# The values last read or written are also kept in memory (`_known`): while the data folder can't be
+# reached (paths.failed) they are used instead of the disk (no blocking reads, no settings lost), and
+# `write_if_missing` writes them to a new folder that has no settings file (a move away from a folder
+# that could not be read copies nothing).
 from __future__ import annotations
 
 import os
@@ -32,7 +31,7 @@ RANGES = {"SettleMs": (SETTLE_MIN_MS, SETTLE_MAX_MS, SETTLE_STEP_MS)}
 
 
 def stepped(key: str) -> int:
-    """A slider's time in ms; one off its steps (or of another type) counts as the default."""
+    # A slider's time in ms; one off its steps (or of another type) counts as the default.
     ms = get(key)
     lo, hi, step = RANGES[key]
     return ms if type(ms) is int and lo <= ms <= hi and ms % step == 0 else DEFAULTS[key]
@@ -53,12 +52,12 @@ def return_restore() -> bool:
 
 
 def settle_ms() -> int:
-    """The put-back time in ms of windows placed at startup or when displays return (0: both options off)."""
+    # The put-back time in ms of windows placed at startup or when displays return (0: both options off).
     return settle_ms_stored() if auto_restore() or return_restore() else 0
 
 
 def settle_ms_stored() -> int:
-    """Auto-Restore Applications's slider time in ms, on or off."""
+    # Auto-Restore Applications's slider time in ms, on or off.
     return stepped("SettleMs")
 _known: dict[str, bool | int | str] | None = None  # the stored values last read or written (None: not yet)
 _dirty = False  # _known has a change not written yet
@@ -70,8 +69,8 @@ def _path() -> str:
 
 
 def _stored() -> dict[str, bool | int | str] | None:
-    """The stored values; None when the file can't be read now and nothing is known (never written
-    back as if empty: that would erase the file's settings)."""
+    # The stored values; None when the file can't be read now and nothing is known (never written
+    # back as if empty: that would erase the file's settings).
     global _known, _read_failed
     path = _path()
     if _known is not None and (_dirty or paths.paused(os.path.dirname(path))):
@@ -100,13 +99,13 @@ def _stored() -> dict[str, bool | int | str] | None:
 
 
 def retry() -> None:
-    """Read again at the next use (a key typed only now: the file can be opened)."""
+    # Read again at the next use (a key typed only now: the file can be opened).
     global _read_failed
     _read_failed = False
 
 
 def readable() -> bool:
-    """The stored settings are known (read now, or known from before)."""
+    # The stored settings are known (read now, or known from before).
     return _stored() is not None
 
 
@@ -135,9 +134,9 @@ _pending: dict[str, bool | int | str] = {}  # changes made while the file could 
 
 
 def _write_known() -> None:
-    """Writes what is known; if it can't be written now (the folder is paused or unwritable) it stays
-    to write (`flush`, from the tray's sync timer): a change must not be lost when the folder comes
-    back."""
+    # Writes what is known; if it can't be written now (the folder is paused or unwritable) it stays
+    # to write (`flush`, from the tray's sync timer): a change must not be lost when the folder comes
+    # back.
     global _dirty
     path = _path()
     _dirty = True
@@ -157,7 +156,7 @@ def _write_known() -> None:
 
 
 def flush() -> None:
-    """A settings change that could not be written yet is written now (when the folder allows)."""
+    # A settings change that could not be written yet is written now (when the folder allows).
     if _pending:  # (_stored reads again at most every READ_RETRY_S, never while the folder is paused)
         changes = dict(_pending)
         _pending.clear()
@@ -172,8 +171,8 @@ def flush() -> None:
 
 
 def write_if_missing() -> None:
-    """After a move from a folder that could not be read: the settings still known are written to
-    the new folder (unless it has a settings file of its own)."""
+    # After a move from a folder that could not be read: the settings still known are written to
+    # the new folder (unless it has a settings file of its own).
     global _dirty
     path = _path()
     if _known and not os.path.exists(path):
@@ -182,7 +181,7 @@ def write_if_missing() -> None:
 
 
 def forget() -> None:
-    """The folder changed to one whose settings are used: read them afresh (tests, moves)."""
+    # The folder changed to one whose settings are used: read them afresh (tests, moves).
     global _known, _dirty, _read_failed
     _known = None
     _dirty = False

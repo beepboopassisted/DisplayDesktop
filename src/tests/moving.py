@@ -1,6 +1,6 @@
-"""Test helper: put the focused window on the next or previous desktop of its monitor and show that
-desktop, using only what the app itself offers (the overview's "+", moving a window, switching).
-Works with the simulated Windows (fakes.py) and the real one (live tests)."""
+# Test helper: put the focused window on the next or previous desktop of its monitor and show that
+# desktop, using only what the app itself offers (the overview's "+", moving a window, switching).
+# Works with the simulated Windows (fakes.py) and the real one (live tests).
 from __future__ import annotations
 
 from src.desktop_manager import MAX_DESKTOPS_PER_MONITOR
@@ -13,8 +13,8 @@ def move_active(m, w, delta: int) -> None:
 
 
 def move_window(m, w, fg: int, delta: int) -> None:
-    """The same for a given window. Live tests use this: they can't count on making their window
-    the foreground window (Windows refuses that to a background process while the user is busy)."""
+    # The same for a given window. Live tests use this: they can't count on making their window
+    # the foreground window (Windows refuses that to a background process while the user is busy).
     dev = w.monitor_device_of_window(fg)
     if dev is None:
         return

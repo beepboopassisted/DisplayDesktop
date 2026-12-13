@@ -1,4 +1,4 @@
-"""display.desktop.settings.json: defaults, only non-default values stored, damaged files ignored."""
+# display.desktop.settings.json: defaults, only non-default values stored, damaged files ignored.
 from __future__ import annotations
 
 import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
@@ -14,8 +14,8 @@ from src import paths, settings
 
 
 def init_statements(fn) -> set[str]:
-    """Every statement in a function, as code (comments are not code: a call commented out is not there).
-    Compare with code(...): both written the parser's way (quotes, spacing)."""
+    # Every statement in a function, as code (comments are not code: a call commented out is not there).
+    # Compare with code(...): both written the parser's way (quotes, spacing).
     import ast
     import inspect
     import textwrap

@@ -1,20 +1,19 @@
-"""The Settings dialog (tray menu "Settings"): the version as a link to the GitHub page (SysLink
-control; opens in the browser), Add To Start Menu, Enable Overview Previews, Use GPU Acceleration (each
-monitor's animations on the GPU that drives it; greyed, unchecked, without any GPU), a line, Start With
-Windows, Auto-Restore Applications (greyed while Start With Windows is off; its delay on a
-slider under it), a line, then Show Advanced (setting ShowAdvanced, off by default), which shows or
-hides the Advanced box: Settings Folder, Encrypt Settings, Show Console, and on its row the Recovery
-button (the tray opens the Recovery dialog, restore_window.py).
-
-A plain Win32 window with standard checkboxes and a Close button. Every change applies at once.
-The controls are created inside an activation context for Common Controls 6 (the manifest built
-into shell32.dll), so they get the current Windows look even though python.exe has no such
-manifest. Keyboard: Tab moves, Space toggles, Enter/Esc close (gui.run_message_loop passes keys
-through IsDialogMessage). One instance: opening it again brings it to the front.
-A copy in test mode greys Start With Windows and Add To Start Menu (it never touches the registry
-or the Start menu). Show Console is refreshed whenever the dialog is activated (the console window
-can be closed on its own).
-"""
+# The Settings dialog (tray menu "Settings"): the version as a link to the GitHub page (SysLink
+# control; opens in the browser), Add To Start Menu, Enable Overview Previews, Use GPU Acceleration (each
+# monitor's animations on the GPU that drives it; greyed, unchecked, without any GPU), a line, Start With
+# Windows, Auto-Restore Applications (greyed while Start With Windows is off; its delay on a
+# slider under it), a line, then Show Advanced (setting ShowAdvanced, off by default), which shows or
+# hides the Advanced box: Settings Folder, Encrypt Settings, Show Console, and on its row the Recovery
+# button (the tray opens the Recovery dialog, restore_window.py).
+#
+# A plain Win32 window with standard checkboxes and a Close button. Every change applies at once.
+# The controls are created inside an activation context for Common Controls 6 (the manifest built
+# into shell32.dll), so they get the current Windows look even though python.exe has no such
+# manifest. Keyboard: Tab moves, Space toggles, Enter/Esc close (gui.run_message_loop passes keys
+# through IsDialogMessage). One instance: opening it again brings it to the front.
+# A copy in test mode greys Start With Windows and Add To Start Menu (it never touches the registry
+# or the Start menu). Show Console is refreshed whenever the dialog is activated (the console window
+# can be closed on its own).
 from __future__ import annotations
 
 import ctypes
@@ -116,11 +115,11 @@ _SetWindowTextW = N._f(N.user32, "SetWindowTextW", N.BOOL, N.H, c_wchar_p)
 
 
 def move_folder(target: str, on_folder=None, owner: int = 0, icon: int = 0) -> bool:
-    """Settings Folder's Apply / Default (in Settings and in Recovery): a folder with any data
-    file that can't be read at all is never switched to (a dialog lists each with why: Close only,
-    nothing is repaired nor read by force; another folder must be chosen); otherwise asks which data
-    to keep (choose_data), then moves (datafolder.move_to; `on_folder`: the tray's folder_changed).
-    Returns whether it moved."""
+    # Settings Folder's Apply / Default (in Settings and in Recovery): a folder with any data
+    # file that can't be read at all is never switched to (a dialog lists each with why: Close only,
+    # nothing is repaired nor read by force; another folder must be chosen); otherwise asks which data
+    # to keep (choose_data), then moves (datafolder.move_to; `on_folder`: the tray's folder_changed).
+    # Returns whether it moved.
     reason = datafolder.problem(target)
     if reason:
         G.message_box(L.f("msg.moveFail", reason), MB_OK | MB_ICONWARNING)
@@ -145,7 +144,7 @@ def move_folder(target: str, on_folder=None, owner: int = 0, icon: int = 0) -> b
 
 
 def pick_folder(owner: int, title: str) -> str | None:
-    """Windows' folder picker; the chosen folder, or None (cancelled)."""
+    # Windows' folder picker; the chosen folder, or None (cancelled).
     name = ctypes.create_unicode_buffer(260)
     info = _BROWSEINFOW(owner, None, ctypes.cast(name, c_wchar_p), title,
                         BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE, None, 0, 0)
@@ -196,7 +195,7 @@ _ShellExecuteW = N._f(N.shell32, "ShellExecuteW", N.H, N.H, c_wchar_p, c_wchar_p
 
 
 def open_repo_page() -> None:
-    """Opens the GitHub page in the default browser (only when the user clicks the link)."""
+    # Opens the GitHub page in the default browser (only when the user clicks the link).
     _ShellExecuteW(0, "open", REPO_URL, None, None, 1)  # SW_SHOWNORMAL
 
 
@@ -208,7 +207,7 @@ _actctx: int | None = None
 
 
 def _visual_styles() -> int:
-    """Activation context for Common Controls 6 (0 if unavailable: classic-looking controls)."""
+    # Activation context for Common Controls 6 (0 if unavailable: classic-looking controls).
     global _actctx
     if _actctx is None:
         ctx = _ACTCTXW(ctypes.sizeof(_ACTCTXW), ACTCTX_FLAG_RESOURCE_NAME_VALID,
@@ -225,15 +224,15 @@ BOX_BORDER = G.rgb(160, 24, 24)  # the Advanced box's border: a deep red (its in
 
 
 def eye_text(shown: bool, face: str) -> str:
-    """The show-key button: an eye while the key is shown, the eye with a slash while it is hidden
-    as dots (like a web login); words without an icon font."""
+    # The show-key button: an eye while the key is shown, the eye with a slash while it is hidden
+    # as dots (like a web login); words without an icon font.
     if face:
         return EYE_SHOWN if shown else EYE_HIDDEN
     return L.t("key.hide") if shown else L.t("key.show")
 
 
 def show_key(edit: int, eye: int, shown: bool, face: str) -> None:
-    """A key box: its text shown, or dots (the default)."""
+    # A key box: its text shown, or dots (the default).
     G.SendMessageW(edit, EM_SETPASSWORDCHAR, 0 if shown else PASSWORD_CHAR, None)
     _SetWindowTextW(eye, eye_text(shown, face))
     G.InvalidateRect(edit, None, True)
@@ -246,14 +245,14 @@ def text_of(h: int) -> str:
 
 
 def icon_font(dpi: int, face: str) -> int:
-    """The icon font for the folder and eye buttons (0 without one)."""
+    # The icon font for the folder and eye buttons (0 without one).
     return G.CreateFontW(-int(round(10.5 * TEXT_SCALE * dpi / 72.0)), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0,
                          face) if face else 0
 
 
 def _box_colors() -> tuple[int, int]:
-    """The Advanced box: (fill, border). The fill is the dialog's own colour; the border a deep red
-    (BOX_BORDER)."""
+    # The Advanced box: (fill, border). The fill is the dialog's own colour; the border a deep red
+    # (BOX_BORDER).
     return _GetSysColor(COLOR_BTNFACE), BOX_BORDER
 
 
@@ -267,12 +266,12 @@ class SettingsWindow(G.Window):
              on_remember: Callable[[bool], bool] | None = None,
              on_previews: Callable[[bool], None] | None = None,
              on_settle: Callable[[int], None] | None = None) -> "SettingsWindow | None":
-        """Opens the dialog, or brings the open one to the front. on_recovery runs for the Recovery
-        button (opens the Recovery dialog); on_encrypt(key, on, remember) turns Encrypt Settings
-        on (with that key, also a new key) or off and returns whether it worked; on_remember(on)
-        remembers the key on this PC or forgets it and returns the resulting state; on_previews(on)
-        turns window previews on or off (Enable Overview Previews); on_settle(ms) gives the manager
-        Auto-Restore Applications's time (0: off). None (nothing opens) while Windows reports no display."""
+        # Opens the dialog, or brings the open one to the front. on_recovery runs for the Recovery
+        # button (opens the Recovery dialog); on_encrypt(key, on, remember) turns Encrypt Settings
+        # on (with that key, also a new key) or off and returns whether it worked; on_remember(on)
+        # remembers the key on this PC or forgets it and returns the resulting state; on_previews(on)
+        # turns window previews on or off (Enable Overview Previews); on_settle(ms) gives the manager
+        # Auto-Restore Applications's time (0: off). None (nothing opens) while Windows reports no display.
         if cls.current is not None and cls.current.hwnd:
             G.ShowWindow(cls.current.hwnd, N.SW_SHOW)
             G.SetForegroundWindow(cls.current.hwnd)
@@ -511,7 +510,7 @@ class SettingsWindow(G.Window):
     # ------------------------------------------------------------ Show Advanced
 
     def _client_height(self, advanced: bool) -> int:
-        """Pixels: the option rows, Show Advanced, the Advanced box when shown, then Close."""
+        # Pixels: the option rows, Show Advanced, the Advanced box when shown, then Close.
         top = 42 + 28 * OPTION_ROWS + SETTLE_EXTRA + OPTIONS_GAP
         return self._s(top + (BOX_GAP + GROUP_HEIGHT if advanced else 24) + 14 + 28 + 14)
 
@@ -521,8 +520,8 @@ class SettingsWindow(G.Window):
         return rc.right - rc.left, rc.bottom - rc.top
 
     def _show_advanced(self, on: bool, resize: bool = True) -> None:
-        """Shows or hides the Advanced box (its controls and red border); the dialog grows or
-        shrinks below, keeping its top (moved up only as far as needed to stay on the work area)."""
+        # Shows or hides the Advanced box (its controls and red border); the dialog grows or
+        # shrinks below, keeping its top (moved up only as far as needed to stay on the work area).
         self._box = self._box_at if on else None
         for cid in IN_BOX:
             if cid in self._controls:
@@ -557,8 +556,8 @@ class SettingsWindow(G.Window):
         return buf.value.strip()
 
     def update_folder_buttons(self) -> None:
-        """Apply: only when the folder typed or picked differs from the one in use. Default: only
-        when the one in use is not the default. Neither in test mode."""
+        # Apply: only when the folder typed or picked differs from the one in use. Default: only
+        # when the one in use is not the default. Neither in test mode.
         manage = startup.can_manage()
         typed = self.folder_text()
         _EnableWindow(self._controls[ID_APPLY], manage and bool(typed) and not datafolder.same(typed, datafolder.current()))
@@ -570,10 +569,10 @@ class SettingsWindow(G.Window):
         return text_of(self._controls[ID_KEY])
 
     def update_key_controls(self) -> None:
-        """Encrypt Settings usable when the app handles it; the key, its eye, its Apply and Remember
-        Key (never in test mode: the registry) only while it is checked; Apply only for a key to
-        apply (none yet, or another one). The status (right of the checkbox) says whether the files
-        are encrypted now."""
+        # Encrypt Settings usable when the app handles it; the key, its eye, its Apply and Remember
+        # Key (never in test mode: the registry) only while it is checked; Apply only for a key to
+        # apply (none yet, or another one). The status (right of the checkbox) says whether the files
+        # are encrypted now.
         from . import crypto
         if not all(c in self._controls for c in (ID_ENCRYPT, ID_CRYPT_STATUS, ID_KEY, ID_EYE, ID_REMEMBER,
                                                   ID_KEY_REVERT, ID_KEY_APPLY)):
@@ -591,13 +590,13 @@ class SettingsWindow(G.Window):
                         L.t("settings.encrypted" if crypto.enabled else "settings.notEncrypted"))
 
     def toggle_key_shown(self) -> None:
-        """The eye button: the key as text, or as dots again."""
+        # The eye button: the key as text, or as dots again.
         self._key_shown = not self._key_shown
         show_key(self._controls[ID_KEY], self._controls[ID_EYE], self._key_shown, self._face)
 
     def _set_encrypt(self, on: bool) -> bool:
-        """Checked: the key can be typed and applied (Apply). Unchecked while the files are
-        encrypted: they are written plain again at once."""
+        # Checked: the key can be typed and applied (Apply). Unchecked while the files are
+        # encrypted: they are written plain again at once.
         from . import crypto
         if self._on_encrypt is None:
             return not on
@@ -612,8 +611,8 @@ class SettingsWindow(G.Window):
         return now
 
     def _apply_key(self) -> bool:
-        """Apply (or Enter in the key box): every data file encrypted with the key typed (also a
-        new key for files already encrypted). Returns whether the key typed is the one in use now."""
+        # Apply (or Enter in the key box): every data file encrypted with the key typed (also a
+        # new key for files already encrypted). Returns whether the key typed is the one in use now.
         from . import crypto
         key = self.key_text()
         if not (self.checked(ID_ENCRYPT) and key and self._on_encrypt is not None):
@@ -628,26 +627,26 @@ class SettingsWindow(G.Window):
 
     @property
     def _saved_key(self) -> str:
-        """The key the files are encrypted with now ("" while not encrypted): what Revert puts back,
-        and what a key typed is compared with. Always read afresh (Apply, unchecking, the key popup)."""
+        # The key the files are encrypted with now ("" while not encrypted): what Revert puts back,
+        # and what a key typed is compared with. Always read afresh (Apply, unchecking, the key popup).
         from . import crypto
         return (crypto.key() or "") if crypto.enabled else ""
 
     def revert_key(self) -> None:
-        """Revert: the key box shows the saved key again. Nothing is saved or re-encrypted."""
+        # Revert: the key box shows the saved key again. Nothing is saved or re-encrypted.
         _SetWindowTextW(self._controls[ID_KEY], self._saved_key)  # (EN_CHANGE updates the buttons)
         self.update_key_controls()
 
     def key_unapplied(self) -> bool:
-        """A key typed that Apply would apply (Encrypt Settings checked) and that is not the saved one."""
+        # A key typed that Apply would apply (Encrypt Settings checked) and that is not the saved one.
         return (ID_KEY in self._controls and self._on_encrypt is not None and self.checked(ID_ENCRYPT)
                 and bool(self.key_text()) and self.key_text() != self._saved_key)
 
     def close(self) -> None:
-        """Close, Esc, the title bar's X: a key typed but not applied is applied or reverted (asked;
-        Revert by default, also when that question is closed any other way). The app closing the
-        dialog itself (close_open, at exit) never applies anything. A close while the question is
-        open (taskbar Close) is ignored: one question at a time."""
+        # Close, Esc, the title bar's X: a key typed but not applied is applied or reverted (asked;
+        # Revert by default, also when that question is closed any other way). The app closing the
+        # dialog itself (close_open, at exit) never applies anything. A close while the question is
+        # open (taskbar Close) is ignored: one question at a time.
         if self._closing:
             return
         if self.key_unapplied():
@@ -668,8 +667,8 @@ class SettingsWindow(G.Window):
             self.destroy()
 
     def _set_remember(self, on: bool) -> bool:
-        """Unchecked: the key is removed from the registry at once (always). Checked: stored at once
-        while encryption is on; before that, the choice is used at Apply."""
+        # Unchecked: the key is removed from the registry at once (always). Checked: stored at once
+        # while encryption is on; before that, the choice is used at Apply.
         from . import crypto
         if self._on_remember is None:
             return not on
@@ -682,10 +681,10 @@ class SettingsWindow(G.Window):
 
     @staticmethod
     def choose_data(target: str) -> bool | None:
-        """Which data a move to `target` keeps; asks the user. True: the target folder's own data
-        (it has some, and the current folder has none it can read, or this run could not reach the
-        target at start: its data is the real one); asked when both have data. False: the current
-        data (moved there). None: cancelled."""
+        # Which data a move to `target` keeps; asks the user. True: the target folder's own data
+        # (it has some, and the current folder has none it can read, or this run could not reach the
+        # target at start: its data is the real one); asked when both have data. False: the current
+        # data (moved there). None: cancelled.
         old = datafolder.current()
         shown = datafolder.shown(datafolder.expand(target))
         theirs = not datafolder.same_on_disk(target, old) and datafolder.has_data(target)
@@ -700,7 +699,7 @@ class SettingsWindow(G.Window):
         return False if G.message_box(L.f(key, shown), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES else None
 
     def _move_folder(self, target: str) -> None:
-        """Apply / Default: see move_folder."""
+        # Apply / Default: see move_folder.
         if not move_folder(target, self._on_folder, self.hwnd, self._icon):
             return
         if self.hwnd:
@@ -709,8 +708,8 @@ class SettingsWindow(G.Window):
             self.refresh_options()
 
     def refresh_options(self) -> None:
-        """The checkboxes show the settings now in use (another folder's data may
-        have been chosen)."""
+        # The checkboxes show the settings now in use (another folder's data may
+        # have been chosen).
         for cid, on in ((ID_START_MENU, settings.get("StartMenu")), (ID_CONSOLE, console.is_open()),
                         (ID_GPU, settings.get("UseGpu") and self._has_gpu),
                         (ID_PREVIEWS, settings.get("Previews")),
@@ -756,16 +755,16 @@ class SettingsWindow(G.Window):
         return now
 
     def _set_gpu(self, on: bool) -> bool:
-        """Remembered as asked; each monitor's animations run on the GPU that drives it, where there
-        is one (else the CPU)."""
+        # Remembered as asked; each monitor's animations run on the GPU that drives it, where there
+        # is one (else the CPU).
         settings.set("UseGpu", on)
         gpu.set_enabled(on)
         console.log(f"Use GPU Acceleration: {'on' if on else 'off'} (animations run on {gpu.describe()}).")
         return on
 
     def _set_previews(self, on: bool) -> bool:
-        """Enable Overview Previews: window captures (the tray's manager, at once); unchecked, the
-        Overview shows windows on other desktops as icons and nothing is captured."""
+        # Enable Overview Previews: window captures (the tray's manager, at once); unchecked, the
+        # Overview shows windows on other desktops as icons and nothing is captured.
         settings.set("Previews", on)
         if self._on_previews is not None:
             self._on_previews(on)
@@ -773,9 +772,9 @@ class SettingsWindow(G.Window):
         return on
 
     def _make_slider(self, bar_id: int, value_id: int, key: str, x: int, y: int, right: int, font: int) -> int:
-        """A slider for a setting in ms (settings.RANGES: one tick per step) with its time on the right.
-        Returns the top of its text row (the time; a label on its left goes there too): level with the
-        track (above the control's middle: the ticks are under it), raised SLIDER_TEXT_UP."""
+        # A slider for a setting in ms (settings.RANGES: one tick per step) with its time on the right.
+        # Returns the top of its text row (the time; a label on its left goes there too): level with the
+        # track (above the control's middle: the ticks are under it), raised SLIDER_TEXT_UP.
         s = self._s
         lo, hi, step = settings.RANGES[key]
         self._add("msctls_trackbar32", "", WS_TABSTOP | TBS_AUTOTICKS, bar_id,
@@ -809,7 +808,7 @@ class SettingsWindow(G.Window):
         self._show_sliders(usable and bool(settings.get("AutoRestore") or settings.get("ReturnRestore")))
 
     def _show_sliders(self, on: bool) -> None:
-        """Each slider and its time show the stored time; greyed (with its hint and label) unless `on`."""
+        # Each slider and its time show the stored time; greyed (with its hint and label) unless `on`.
         for bar_id, (value_id, key) in SLIDERS.items():
             if bar_id not in self._controls:
                 continue
@@ -862,7 +861,7 @@ class SettingsWindow(G.Window):
             G.message_box(L.t("msg.restartAppsFail"), MB_OK | MB_ICONWARNING)
 
     def _slider_moved(self, bar_id: int) -> None:
-        """A slider moved: its time is stored and used at once."""
+        # A slider moved: its time is stored and used at once.
         value_id, key = SLIDERS[bar_id]
         lo, hi, step = settings.RANGES[key]
         ms = min(max(G.SendMessageW(self._controls[bar_id], TBM_GETPOS, 0, None) * step, lo), hi)
@@ -875,8 +874,8 @@ class SettingsWindow(G.Window):
         console.log(f"Auto-Restore Applications delay: {ms / 1000:.1f} s.")
 
     def check_for_updates(self, fetch=None, can_update=None):
-        """Check For Updates: the dialog that asks GitHub for the latest release (its module and the
-        network ones load on this first click only). `fetch`, `can_update`: tests give their own."""
+        # Check For Updates: the dialog that asks GitHub for the latest release (its module and the
+        # network ones load on this first click only). `fetch`, `can_update`: tests give their own.
         from .update_window import UpdateWindow
         try:
             return UpdateWindow.show(self._icon, self.hwnd, fetch, can_update)
@@ -886,9 +885,9 @@ class SettingsWindow(G.Window):
 
     @staticmethod
     def _set_machine_code(on: bool) -> bool:
-        """Machine-code Scan: every sync lists the windows with a few bytes of machine code instead of
-        a Python callback per window. Stored and shown as what took effect (never on a Python that isn't x64:
-        the checkbox is greyed there); turning it on can still fail (executable memory refused): told."""
+        # Machine-code Scan: every sync lists the windows with a few bytes of machine code instead of
+        # a Python callback per window. Stored and shown as what took effect (never on a Python that isn't x64:
+        # the checkbox is greyed there); turning it on can still fail (executable memory refused): told.
         now = N.set_machine_code(on)
         settings.set("MachineCode", now)
         console.log(f"Machine-code Scan: {'on' if now else 'off'}.")

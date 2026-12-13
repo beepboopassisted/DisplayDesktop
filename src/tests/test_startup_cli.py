@@ -1,6 +1,6 @@
-"""Start with Windows and the run.cmd commands. Startup shortcut tests use a temp folder in place of
-the Startup folder and throw-away keys in place of the Run and StartupApproved keys, so the real
-startup entries are never touched and nothing is left to run at sign-in."""
+# Start with Windows and the run.cmd commands. Startup shortcut tests use a temp folder in place of
+# the Startup folder and throw-away keys in place of the Run and StartupApproved keys, so the real
+# startup entries are never touched and nothing is left to run at sign-in.
 from __future__ import annotations
 
 import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
@@ -25,7 +25,7 @@ TEST_APPROVED_FOLDER = r"Software\DisplayDesktop (unit test approved folder)"
 
 
 def oem_folder_name() -> str | None:
-    """A folder name outside ASCII that the OEM code page (cmd's echo) can write, or None."""
+    # A folder name outside ASCII that the OEM code page (cmd's echo) can write, or None.
     for letter in "éüñçåЖαא":
         try:
             if letter.encode("oem").decode("oem") == letter:
@@ -37,8 +37,8 @@ def oem_folder_name() -> str | None:
 
 @contextmanager
 def no_path_search(test: unittest.TestCase):
-    """Any PATH search (startup._is_file: each file on_path_all checks, on a probe thread too) fails
-    the test: the Run value is never looked up on PATH."""
+    # Any PATH search (startup._is_file: each file on_path_all checks, on a probe thread too) fails
+    # the test: the Run value is never looked up on PATH.
     searched = []
     with mock.patch.object(startup, "_is_file", side_effect=lambda p: searched.append(p) or False):
         yield
@@ -242,8 +242,8 @@ class Commands(unittest.TestCase):
             self.assertIn(b"Could not start C:\\Dev??", raw.getvalue(), errors)
 
     def test_a_start_redirected_to_a_file_prints_any_path(self):
-        """The real thing: `python -I -S -B` with stdout in a file (Windows: ANSI code page,
-        surrogateescape). What it reads back depends on that code page (a letter it has is kept)."""
+        # The real thing: `python -I -S -B` with stdout in a file (Windows: ANSI code page,
+        # surrogateescape). What it reads back depends on that code page (a letter it has is kept).
         import codecs
         import locale
         import subprocess
@@ -270,9 +270,9 @@ class Commands(unittest.TestCase):
 
     def run_cmd_with(self, python_cmd: str, repo: str = "", env: dict | None = None, py_exit: int = 0,
                      args: tuple[str, ...] = ("stop",)) -> str:
-        """Runs run.cmd `args` (default stop; only the stand-ins run) with only a stand-in python.cmd and py.cmd on PATH;
-        returns the last call they logged. `repo`: a folder (made under a temp folder) to run a copy of
-        run.cmd from; `env`: more environment variables; `py_exit`: py.cmd's exit code."""
+        # Runs run.cmd `args` (default stop; only the stand-ins run) with only a stand-in python.cmd and py.cmd on PATH;
+        # returns the last call they logged. `repo`: a folder (made under a temp folder) to run a copy of
+        # run.cmd from; `env`: more environment variables; `py_exit`: py.cmd's exit code.
         import subprocess
         from src import native
         tmp = tempfile.mkdtemp()
@@ -293,8 +293,8 @@ class Commands(unittest.TestCase):
             return f.read().splitlines()[-1] + f"  ({out.returncode})"
 
     def test_an_errorlevel_variable_never_hides_the_exit_codes(self):
-        """%errorlevel% is a variable's value when one is set (ERRORLEVEL=0 in the environment):
-        run.cmd must still see the probe's failure and hand back the run's exit code."""
+        # %errorlevel% is a variable's value when one is set (ERRORLEVEL=0 in the environment):
+        # run.cmd must still see the probe's failure and hand back the run's exit code.
         flags = " ".join(startup.FLAGS)
         broken = '@>>"%~dp0log.txt" echo python %*\n@if "%~3"=="-c" exit /b 1\n@exit /b 4\n'
         for value in ("0", "7"):
@@ -312,7 +312,7 @@ class Commands(unittest.TestCase):
         self.assertEqual(self.run_cmd_with(new), f'python {flags} "{startup.LAUNCHER}" stop  (0)')
 
     def test_run_cmd_falls_back_to_py_for_a_python_older_than_3_10(self):
-        """Python 3.4-3.9 knows -I -S: the probe asks for the version (its code answers 1: too old)."""
+        # Python 3.4-3.9 knows -I -S: the probe asks for the version (its code answers 1: too old).
         flags = " ".join(startup.FLAGS)
         old = '@>>"%~dp0log.txt" echo python %*\n@if "%~3"=="-c" if not "%~4"=="" exit /b 1\n@exit /b 0\n'
         self.assertEqual(self.run_cmd_with(old), f'py -3 {flags} "{startup.LAUNCHER}" stop  (0)')
@@ -329,13 +329,13 @@ class Commands(unittest.TestCase):
                                             creationflags=0x08000000).returncode, want, hex(version))
 
     def test_run_cmd_falls_back_to_py_when_python_crashes(self):
-        """A broken python.exe ends with a negative NTSTATUS (e.g. 0xC0000135, a DLL not found)."""
+        # A broken python.exe ends with a negative NTSTATUS (e.g. 0xC0000135, a DLL not found).
         flags = " ".join(startup.FLAGS)
         broken = '@>>"%~dp0log.txt" echo python %*\n@if "%~3"=="-c" exit /b -1073741515\n@exit /b 0\n'
         self.assertEqual(self.run_cmd_with(broken), f'py -3 {flags} "{startup.LAUNCHER}" stop  (0)')
 
     def test_run_cmd_passes_arguments_with_parentheses(self):
-        """A closing parenthesis in the arguments ends no if/else block: both Pythons get them as given."""
+        # A closing parenthesis in the arguments ends no if/else block: both Pythons get them as given.
         flags = " ".join(startup.FLAGS)
         new = '@>>"%~dp0log.txt" echo python %*\n@exit /b 0\n'
         old = '@>>"%~dp0log.txt" echo python %*\n@if "%~3"=="-c" exit /b 1\n@exit /b 0\n'
@@ -346,7 +346,7 @@ class Commands(unittest.TestCase):
                              f'py -3 {flags} "{startup.LAUNCHER}" {" ".join(args)}  (0)', args)
 
     def test_run_cmd_log_of_a_folder_outside_ascii(self):
-        """The stand-ins' log is in the OEM code page: a repo folder outside ASCII reads back."""
+        # The stand-ins' log is in the OEM code page: a repo folder outside ASCII reads back.
         flags = " ".join(startup.FLAGS)
         new = '@>>"%~dp0log.txt" echo python %*\n@exit /b 0\n'
         name = oem_folder_name()
@@ -357,8 +357,8 @@ class Commands(unittest.TestCase):
                         got.endswith(os.path.join(name, "DisplayDesktop.pyw") + '" stop  (0)'), got)
 
     def test_commands_load_neither_the_gui_nor_paths(self):
-        """A command (here `stop`, with nothing running) loads neither the GUI layer nor paths (with json and re) nor
-        threading: it starts faster. The app run imports them itself (app.main)."""
+        # A command (here `stop`, with nothing running) loads neither the GUI layer nor paths (with json and re) nor
+        # threading: it starts faster. The app run imports them itself (app.main).
         import subprocess
         code = ("import io, sys\n"
                 "from contextlib import redirect_stdout\n"
@@ -373,8 +373,8 @@ class Commands(unittest.TestCase):
 
     @staticmethod
     def python_runs_without_b(source: str) -> list[int]:
-        """Lines of each argument list in `source` that starts with a Python (sys.executable, or a name
-        with "python" in it: PYTHONW, python) and has no "-B" (one or several lines)."""
+        # Lines of each argument list in `source` that starts with a Python (sys.executable, or a name
+        # with "python" in it: PYTHONW, python) and has no "-B" (one or several lines).
         import ast
 
         def is_python(node) -> bool:
@@ -386,7 +386,7 @@ class Commands(unittest.TestCase):
                 and not any(isinstance(e, ast.Constant) and e.value == "-B" for e in node.elts)]
 
     def test_every_test_python_subprocess_writes_no_bytecode(self):
-        """Every Python the tests start runs with -B (no __pycache__ left in the repo)."""
+        # Every Python the tests start runs with -B (no __pycache__ left in the repo).
         sample = ("subprocess.run([sys.executable,\n    '-c', code])\n"
                   "subprocess.Popen([PYTHONW, '-m', 'src'])\n"
                   "subprocess.run((python, '-c', code))\n"
@@ -409,8 +409,8 @@ class Paths(unittest.TestCase):
         self.assertTrue(os.path.isdir(os.path.join(startup.REPO_DIR, "src")))
 
     def test_the_app_command_always_names_this_python_s_pythonw_by_its_full_path(self):
-        """Never a bare "pythonw", whatever a PATH search would find (this Python first, another, none):
-        the sign-in's PATH, PATHEXT and variables play no part."""
+        # Never a bare "pythonw", whatever a PATH search would find (this Python first, another, none):
+        # the sign-in's PATH, PATHEXT and variables play no part.
         here = os.path.dirname(os.path.abspath(sys.executable))
         own = os.path.join(here, "pythonw.exe")
         if not os.path.isfile(own):
@@ -424,7 +424,7 @@ class Paths(unittest.TestCase):
             self.assertEqual(startup.app_command(), [own, "-I", "-S", "-B", startup.LAUNCHER])
 
     def test_a_drive_relative_folder_is_not_path(self):
-        r"""`\Python310` is relative to the current drive (isabs is True for it before Python 3.13)."""
+        # `\Python310` is relative to the current drive (isabs is True for it before Python 3.13).
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         for name in ("tool.exe", "pyw.exe"):
@@ -439,8 +439,8 @@ class Paths(unittest.TestCase):
             self.assertEqual(os.path.normcase(startup.on_path("tool")), os.path.normcase(os.path.join(d, "tool.exe")))
 
     def test_on_path_searches_absolute_path_folders_for_the_exact_name(self):
-        """CreateProcess (the Run value, the shortcut) adds only ".exe", and only to a name without an
-        extension: PATHEXT plays no part."""
+        # CreateProcess (the Run value, the shortcut) adds only ".exe", and only to a name without an
+        # extension: PATHEXT plays no part.
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         for name in ("tool.exe", "tool.cmd", "script.bat", "other.com"):
@@ -470,7 +470,7 @@ class Paths(unittest.TestCase):
                 self.assertIsNone(startup.on_path("tool"), env)
 
     def test_a_unc_share_root_is_a_path_folder(self):
-        r"""`\\server\share` (no folder after it) is absolute: isabs says no before Python 3.13."""
+        # `\\server\share` (no folder after it) is absolute: isabs says no before Python 3.13.
         share = r"\\server\share"
         files = {share + r"\tool.exe", "//server/share\\tool.exe"}
         with mock.patch.object(startup, "_is_file", side_effect=lambda p: p in files):
@@ -481,10 +481,10 @@ class Paths(unittest.TestCase):
 
     def slow_search(self, folders: list[str], slow: tuple[str, ...], fixed: bool,
                     unanswered: set | None = None) -> tuple[str | None, float, list]:
-        """on_path("tool", folders) where a check of a file under `slow` answers (True) only after 5 s
-        (an offline share: the network timeout) and every drive letter is `fixed` or not; returns
-        (found, seconds taken, the checked files). `unanswered`: the roots that did not answer before
-        (default none). Every check thread is settled before it returns."""
+        # on_path("tool", folders) where a check of a file under `slow` answers (True) only after 5 s
+        # (an offline share: the network timeout) and every drive letter is `fixed` or not; returns
+        # (found, seconds taken, the checked files). `unanswered`: the roots that did not answer before
+        # (default none). Every check thread is settled before it returns.
         import threading
         import time
         from src import native
@@ -522,9 +522,9 @@ class Paths(unittest.TestCase):
         return got, took, checked
 
     def test_a_folder_off_the_fixed_disks_that_does_not_answer_never_holds_the_search_up(self):
-        r"""A share (UNC with either slash, a mapped drive) or any other drive that is not a fixed disk
-        (removable, optical) may answer only after a timeout: the search waits for it at most
-        SLOW_WAIT_S, then goes on without it. Made-up hosts are never looked up (the check is injected)."""
+        # A share (UNC with either slash, a mapped drive) or any other drive that is not a fixed disk
+        # (removable, optical) may answer only after a timeout: the search waits for it at most
+        # SLOW_WAIT_S, then goes on without it. Made-up hosts are never looked up (the check is injected).
         local = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, local, True)
         open(os.path.join(local, "tool.exe"), "w").close()
@@ -542,8 +542,8 @@ class Paths(unittest.TestCase):
                              "a share that answers in time keeps its place in PATH")
 
     def test_a_root_that_did_not_answer_is_not_checked_again_this_run(self):
-        """No new stuck thread per search: a share (or drive) that did not answer in time is skipped by
-        every later search; other shares are still checked."""
+        # No new stuck thread per search: a share (or drive) that did not answer in time is skipped by
+        # every later search; other shares are still checked.
         local = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, local, True)
         open(os.path.join(local, "tool.exe"), "w").close()
@@ -560,8 +560,8 @@ class Paths(unittest.TestCase):
         self.assertEqual(len(checked), 2, "another share is checked")
 
     def test_folders_after_the_first_match_are_not_probed(self):
-        """on_path takes the first match: no thread is started for a share after it (PATH order kept:
-        one before it is still waited for)."""
+        # on_path takes the first match: no thread is started for a share after it (PATH order kept:
+        # one before it is still waited for).
         local = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, local, True)
         open(os.path.join(local, "tool.exe"), "w").close()
@@ -575,7 +575,7 @@ class Paths(unittest.TestCase):
                          (os.path.normcase(os.path.join(local, "tool.exe")), 1), "one before it is waited for")
 
     def test_no_thread_to_be_had_is_no_error(self):
-        """A probe thread that can't start (RuntimeError) is a folder that answered no."""
+        # A probe thread that can't start (RuntimeError) is a folder that answered no.
         local = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, local, True)
         open(os.path.join(local, "tool.exe"), "w").close()
@@ -593,7 +593,7 @@ class Shortcut(unittest.TestCase):
         self.assertTrue(os.path.isfile(shortcut.ICON))
 
     def test_the_startup_shortcut_is_in_the_startup_folder(self):
-        """Read only: the real Startup folder (Windows names it), "DisplayDesktop.lnk"."""
+        # Read only: the real Startup folder (Windows names it), "DisplayDesktop.lnk".
         lnk = startup.path()
         self.assertEqual(os.path.basename(lnk), "DisplayDesktop.lnk")
         self.assertEqual(os.path.dirname(lnk), shortcut.folder(shortcut.CSIDL_STARTUP))
@@ -632,8 +632,8 @@ class Shortcut(unittest.TestCase):
             self.assertEqual(C._python_exe(), os.path.join(real_dir, "python.exe"))
 
     def test_the_console_python_needs_a_drive_or_unc_root(self):
-        r"""`\Python310` is relative to the current drive (isabs is True for it before Python 3.13): not
-        a PATH folder for the console's python.exe either."""
+        # `\Python310` is relative to the current drive (isabs is True for it before Python 3.13): not
+        # a PATH folder for the console's python.exe either.
         from src import console as C
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
@@ -675,8 +675,8 @@ class Shortcut(unittest.TestCase):
                 shortcut.target()
 
     def in_temp_start_menu(self):
-        """Points the shortcut and settings.json at a temp folder (the real Start menu and settings
-        are never touched)."""
+        # Points the shortcut and settings.json at a temp folder (the real Start menu and settings
+        # are never touched).
         import tempfile
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
@@ -732,8 +732,8 @@ class Shortcut(unittest.TestCase):
             self.assertTrue(shortcut.is_current(), field)
 
     def test_paths_in_another_letter_case_are_current(self):
-        """The repo path typed in another case (abspath(__file__) keeps it): not rewritten each launch.
-        Flags are case-sensitive."""
+        # The repo path typed in another case (abspath(__file__) keeps it): not rewritten each launch.
+        # Flags are case-sensitive.
         lnk = self.in_temp_start_menu()
         exe, args = shortcut.target()
         odd = args.replace(startup.LAUNCHER, startup.LAUNCHER.upper())
@@ -748,8 +748,8 @@ class Shortcut(unittest.TestCase):
         self.assertFalse(shortcut.is_current())
 
     def test_without_pythonw_turning_it_on_or_a_launch_searches_path_once(self):
-        """target() searches PATH for pyw.exe when this Python has no pythonw.exe: set_enabled and
-        ensure ask it once, not once per step (check, compare, write)."""
+        # target() searches PATH for pyw.exe when this Python has no pythonw.exe: set_enabled and
+        # ensure ask it once, not once per step (check, compare, write).
         lnk = self.in_temp_start_menu()
         pyw = r"C:\Launcher\pyw.exe"
         with mock.patch.object(shortcut.os.path, "isfile", side_effect=lambda p: p == lnk), \
@@ -817,9 +817,9 @@ class Shortcut(unittest.TestCase):
 
 
 class StartupShortcut(unittest.TestCase):
-    """Start With Windows = a shortcut in a temp folder in place of the Startup folder, throw-away keys
-    in place of the Run and StartupApproved keys: a killed run leaves nothing that runs at sign-in.
-    The real Startup folder, Run key and StartupApproved values are compared before and after."""
+    # Start With Windows = a shortcut in a temp folder in place of the Startup folder, throw-away keys
+    # in place of the Run and StartupApproved keys: a killed run leaves nothing that runs at sign-in.
+    # The real Startup folder, Run key and StartupApproved values are compared before and after.
     REAL_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
     def setUp(self):
@@ -844,7 +844,7 @@ class StartupShortcut(unittest.TestCase):
         self.addCleanup(self._delete_key)
 
     def real_state(self):
-        """The real Run value, StartupApproved values and Startup shortcut (read only)."""
+        # The real Run value, StartupApproved values and Startup shortcut (read only).
         r = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved"
         lnk = os.path.join(shortcut.folder(shortcut.CSIDL_STARTUP), "DisplayDesktop.lnk")
         try:
@@ -856,7 +856,7 @@ class StartupShortcut(unittest.TestCase):
                 startup._value(r + r"\StartupFolder", "DisplayDesktop.lnk"), lnk_state)
 
     def _delete_key(self):
-        """The throw-away keys, and a test value an older test run left in the real Run key."""
+        # The throw-away keys, and a test value an older test run left in the real Run key.
         for key in (TEST_RUN_KEY, TEST_APPROVED_RUN, TEST_APPROVED_FOLDER):
             try:
                 winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)
@@ -866,7 +866,7 @@ class StartupShortcut(unittest.TestCase):
 
     @staticmethod
     def _delete(key_path: str):
-        """The test value in `key_path` (only that value: never "DisplayDesktop")."""
+        # The test value in `key_path` (only that value: never "DisplayDesktop").
         assert TEST_NAME != "DisplayDesktop"
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as k:
@@ -875,8 +875,8 @@ class StartupShortcut(unittest.TestCase):
             pass
 
     def test_a_test_value_left_in_the_real_run_key_is_deleted(self):
-        """Older test runs wrote "DisplayDesktop (unit test)" into the real Run key: setUp deletes it
-        and only it. Shown on the throw-away key (the real one is never written)."""
+        # Older test runs wrote "DisplayDesktop (unit test)" into the real Run key: setUp deletes it
+        # and only it. Shown on the throw-away key (the real one is never written).
         self._set(TEST_RUN_KEY, TEST_NAME, 0, winreg.REG_DWORD)
         self._set(TEST_RUN_KEY, "DisplayDesktop", "the real entry")
         self._delete(TEST_RUN_KEY)
@@ -893,7 +893,7 @@ class StartupShortcut(unittest.TestCase):
         self._set(TEST_RUN_KEY, TEST_NAME, value, kind)
 
     def mark(self, key, first_byte):
-        """A StartupApproved value: first byte + 11 bytes (the page writes a FILETIME after 01)."""
+        # A StartupApproved value: first byte + 11 bytes (the page writes a FILETIME after 01).
         self._set(key, TEST_NAME if key == TEST_APPROVED_RUN else TEST_LNK, bytes([first_byte]) + bytes(11),
                   winreg.REG_BINARY)
 
@@ -912,7 +912,7 @@ class StartupShortcut(unittest.TestCase):
         self.assertEqual(got["app_id"], shortcut.APP_ID)
 
     def test_the_target_is_the_pyw_itself_when_pyw_files_open_with_a_python(self):
-        """Listed as "DisplayDesktop.pyw" on the Startup apps page (a pythonw.exe target is "Python")."""
+        # Listed as "DisplayDesktop.pyw" on the Startup apps page (a pythonw.exe target is "Python").
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)
         pyw = os.path.join(tmp, "pyw.exe")
@@ -968,7 +968,7 @@ class StartupShortcut(unittest.TestCase):
         self.assertEqual(startup.state(), "off")
 
     def test_an_off_mark_of_the_startup_apps_page(self):
-        """First byte odd = off (01 the page, 03/07 others); even or none = on. On clears it, off deletes it."""
+        # First byte odd = off (01 the page, 03/07 others); even or none = on. On clears it, off deletes it.
         self.assertTrue(startup.set_enabled(True))
         for byte, on in ((0, True), (2, True), (6, True), (1, False), (3, False), (7, False)):
             self.mark(TEST_APPROVED_FOLDER, byte)
@@ -985,7 +985,7 @@ class StartupShortcut(unittest.TestCase):
         self.assertIsNone(self.approved(TEST_APPROVED_FOLDER), "off deletes the mark too")
 
     def test_an_old_run_value_that_is_on_moves_to_the_shortcut(self):
-        """Any data (an old full-path or bare pythonw command, another type, none at all)."""
+        # Any data (an old full-path or bare pythonw command, another type, none at all).
         values = (("pythonw -B x", winreg.REG_SZ), (1, winreg.REG_DWORD), (b"", winreg.REG_BINARY),
                   (None, winreg.REG_NONE))
         for (value, kind), mark in zip(values * 2, (None, None, None, None, 0, 2, 6, 0)):

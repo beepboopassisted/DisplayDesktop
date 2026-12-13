@@ -1,5 +1,5 @@
-"""Update Now: what a copy refuses, how a release zip is checked and unpacked, and the swap after the
-app quits (all or nothing). Temp folders only: never the repo, never the network."""
+# Update Now: what a copy refuses, how a release zip is checked and unpacked, and the swap after the
+# app quits (all or nothing). Temp folders only: never the repo, never the network.
 from __future__ import annotations
 
 import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
@@ -107,7 +107,7 @@ def git(folder, *args):
 
 @unittest.skipUnless(shutil.which("git"), "git")
 class GitClone(Base):
-    """A git clone updates by fast-forwarding to the release's tag from its origin (a local bare repo here)."""
+    # A git clone updates by fast-forwarding to the release's tag from its origin (a local bare repo here).
 
     def setUp(self):
         super().setUp()
@@ -235,9 +235,9 @@ class GitClone(Base):
 
 
 class Elevated(Base):
-    """A folder it can't write: only the checked zip and its hash in %TEMP%; the app's own update_apply.py (in the
-    protected folder) runs as administrator (UAC), checks the hash, unpacks and swaps; a restarter that is NOT
-    elevated gets the helper's process handle, waits for it and starts the app."""
+    # A folder it can't write: only the checked zip and its hash in %TEMP%; the app's own update_apply.py (in the
+    # protected folder) runs as administrator (UAC), checks the hash, unpacks and swaps; a restarter that is NOT
+    # elevated gets the helper's process handle, waits for it and starts the app.
 
     def prepared(self):
         body = make_zip()
@@ -477,8 +477,8 @@ class Elevated(Base):
 
 
 class Round2(Base):
-    """The helpers never act while the app or the elevated helper still runs; the restarter's handle is
-    SYNCHRONIZE only; a failed hand-over keeps the app running."""
+    # The helpers never act while the app or the elevated helper still runs; the restarter's handle is
+    # SYNCHRONIZE only; a failed hand-over keeps the app running.
 
     def sleeper(self, seconds):
         p = subprocess.Popen([sys.executable, "-I", "-S", "-B", "-c", f"import time; time.sleep({seconds})"],
@@ -572,7 +572,7 @@ class Round2(Base):
 
 
 class DataFolder(Base):
-    """The update folder is <data folder>/.update; a failed update is told once at the next start."""
+    # The update folder is <data folder>/.update; a failed update is told once at the next start.
 
     def staged(self):
         body = make_zip()

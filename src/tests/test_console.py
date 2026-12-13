@@ -1,4 +1,4 @@
-"""Show console: setting file, log history, output capture, and the separate viewer process."""
+# Show console: setting file, log history, output capture, and the separate viewer process.
 from __future__ import annotations
 
 import os

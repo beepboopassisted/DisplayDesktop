@@ -1,5 +1,5 @@
-"""Preview snapshots (snapshots.py): kept as 24-bit bitmaps (a quarter less memory than 32-bit) that
-the Overview draws exactly like 32-bit ones (off-screen; the window capture is a stand-in)."""
+# Preview snapshots (snapshots.py): kept as 24-bit bitmaps (a quarter less memory than 32-bit) that
+# the Overview draws exactly like 32-bit ones (off-screen; the window capture is a stand-in).
 from __future__ import annotations
 
 import ctypes
@@ -26,7 +26,7 @@ FRAME = (7, 0, W - 7, H - 7)
 
 
 def colours(hbm: int, w: int, h: int) -> bytes:
-    """The bitmap's pixels as BGRA bytes with alpha zeroed (colours only; no Python loop per pixel)."""
+    # The bitmap's pixels as BGRA bytes with alpha zeroed (colours only; no Python loop per pixel).
     bi = G.BITMAPINFO()
     bi.bmiHeader.biSize = ctypes.sizeof(G.BITMAPINFOHEADER)
     bi.bmiHeader.biWidth, bi.bmiHeader.biHeight = w, -h
@@ -43,7 +43,7 @@ def colours(hbm: int, w: int, h: int) -> bytes:
 
 
 def drawn(hbm: int, w: int, h: int, size: tuple[int, int]) -> bytes:
-    """The preview drawn the Overview's way: HALFTONE StretchBlt into a screen-compatible back buffer."""
+    # The preview drawn the Overview's way: HALFTONE StretchBlt into a screen-compatible back buffer.
     screen = G.GetDC(0)
     back = G.CreateCompatibleBitmap(screen, size[0] + 8, size[1] + 8)
     dc = G.CreateCompatibleDC(screen)

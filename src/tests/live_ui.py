@@ -1,9 +1,10 @@
-"""Live UI test: Overview (layout, live previews, snapshots, clicks, drag and drop, "+", menu, scroll,
-Esc, tooltips), the Settings dialog (version link, checkboxes incl. Show Console, Use GPU Acceleration and Auto-Restore Applications, Clear Desktops, Esc/Enter, test mode), slide animation (refresh-paced) and GDI/USER handle leaks. Runs in-process with real windows
-(winhelper.py) and a DesktopManager scoped to them, so none of the user's windows are touched.
-
-    python -B src/tests/live_ui.py [--frames <folder>]   (saves the animation frames as one PNG)
-"""
+# Live UI test: Overview (layout, live previews, snapshots, clicks, drag and drop, "+", menu, scroll,
+# Esc, tooltips), the Settings dialog (version link, checkboxes incl. Show Console, Use GPU Acceleration and
+# Auto-Restore Applications, Clear Desktops, Esc/Enter, test mode), slide animation (refresh-paced) and GDI/USER handle
+# leaks. Runs in-process with real windows
+# (winhelper.py) and a DesktopManager scoped to them, so none of the user's windows are touched.
+#
+#     python -B src/tests/live_ui.py [--frames <folder>]   (saves the animation frames as one PNG)
 from __future__ import annotations
 
 import ctypes
@@ -118,7 +119,7 @@ THUMB_W = 240
 
 
 def _thumb(src_dc: int, w: int, h: int) -> tuple[int, int, bytes]:
-    """(width, height, BGRA bytes) of a small copy of src_dc's w x h picture."""
+    # (width, height, BGRA bytes) of a small copy of src_dc's w x h picture.
     tw, th = THUMB_W, max(1, h * THUMB_W // w)
     dc = G.CreateCompatibleDC(0)
     bmp, bits = G.create_dib(tw, th)
@@ -144,7 +145,7 @@ def screen_thumb(bounds) -> tuple[int, int, bytes] | None:
 
 
 def diff(a, b) -> float:
-    """Mean difference per colour value (0-255) of two thumbnails."""
+    # Mean difference per colour value (0-255) of two thumbnails.
     if a is None or b is None or a[:2] != b[:2]:
         return 255.0
     x, y = a[2], b[2]
@@ -153,10 +154,10 @@ def diff(a, b) -> float:
 
 
 class FrameRecorder:
-    """Records every frame the slide layer puts on screen, as thumbnails. Screen captures can't see
-    the layer (it is excluded from capture on purpose), so after each frame (`_presented`, called in
-    GPU and CPU mode alike) the layer's own CPU drawing of that frame is made into a bitmap. On the
-    GPU the pictures sit at the same positions (checked on screen by the GPU pixel test)."""
+    # Records every frame the slide layer puts on screen, as thumbnails. Screen captures can't see
+    # the layer (it is excluded from capture on purpose), so after each frame (`_presented`, called in
+    # GPU and CPU mode alike) the layer's own CPU drawing of that frame is made into a bitmap. On the
+    # GPU the pictures sit at the same positions (checked on screen by the GPU pixel test).
 
     def __init__(self):
         self.frames: list[tuple[int, int, tuple[int, int, bytes]]] = []  # (image_x, new_x, thumb)
@@ -188,7 +189,7 @@ class FrameRecorder:
 
 
 def write_sheet(path: str, rows: list[list[tuple[int, int, bytes]]], cols: int = 8) -> None:
-    """Saves thumbnails as one PNG: each animation starts a new line, frames left to right."""
+    # Saves thumbnails as one PNG: each animation starts a new line, frames left to right.
     import struct
     import zlib
     tw, th = rows[0][0][0], rows[0][0][1]
@@ -215,8 +216,8 @@ def write_sheet(path: str, rows: list[list[tuple[int, int, bytes]]], cols: int =
 
 
 def gpu_checks(mgr, anim, dev, primary, record, other) -> None:
-    """GPU slide: real pixels on screen, a GPU failure in the middle of a slide, CPU cost per frame,
-    another monitor, rapid switching and memory."""
+    # GPU slide: real pixels on screen, a GPU failure in the middle of a slide, CPU cost per frame,
+    # another monitor, rapid switching and memory.
     from src import gpu as GPU
     get_px = ctypes.WinDLL("gdi32")["GetPixel"]
     get_px.restype, get_px.argtypes = ctypes.c_uint32, [ctypes.c_ssize_t, ctypes.c_int, ctypes.c_int]
@@ -1951,7 +1952,7 @@ def main() -> int:
         real_create = G.CreatePopupMenu
 
         def screen_item(index: int, hot_test: bool = False):
-            """Screen pixels of menu item `index` (rows of 0xBBGGRR), or None."""
+            # Screen pixels of menu item `index` (rows of 0xBBGGRR), or None.
             r = N.RECT()
             if not menus or not get_item_rect(0, menus[0], index, ctypes.byref(r)):
                 return None
@@ -1966,7 +1967,7 @@ def main() -> int:
             return rows
 
         def offscreen(p, it, shot):
-            """Item `it` drawn by painter `p` into a bitmap the size of its screen capture (0xBBGGRR rows)."""
+            # Item `it` drawn by painter `p` into a bitmap the size of its screen capture (0xBBGGRR rows).
             h, w = len(shot), len(shot[0])
             dc = G.CreateCompatibleDC(0)
             bmp, bits = G.create_dib(w, h)

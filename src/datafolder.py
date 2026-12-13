@@ -1,20 +1,19 @@
-"""Where the saved settings and desktops live (the data folder): display.desktop.settings.json,
-.layout.json, .places.json, .showing.json and .crash.json (paths.DATA_FILES). The "display.desktop."
-prefix keeps them apart from other programs' files in an ordinary folder; files with the older names
-(settings.json ...) are renamed when a run starts (`settle`).
-
-The default is %LOCALAPPDATA%\\DisplayDesktop. Settings > Settings Folder can move them elsewhere;
-the chosen folder is kept in the registry (HKCU\\Software\\DisplayDesktop, value DataFolder), not
-in a file, so the old folder can be left empty and removed. Moving copies DisplayDesktop's own
-files to the new folder (replacing the DisplayDesktop files already there), switches to it, then
-deletes them from the old folder, and removes the old folder only if nothing else is left in it.
-
-A run keeps one folder from start to end (`settle`), so its files never end up split between two.
-A chosen folder that can't be reached at start (`unreachable`) or stops working while the app runs
-(`paths.failed`) is reported to the user (tray.py), who can choose another one.
-A copy in test mode (DISPLAYDESKTOP_DATA set) never reads or changes the registry value, and never
-falls back to the real folder.
-"""
+# Where the saved settings and desktops live (the data folder): display.desktop.settings.json,
+# .layout.json, .places.json, .showing.json and .crash.json (paths.DATA_FILES). The "display.desktop."
+# prefix keeps them apart from other programs' files in an ordinary folder; files with the older names
+# (settings.json ...) are renamed when a run starts (`settle`).
+#
+# The default is %LOCALAPPDATA%\DisplayDesktop. Settings > Settings Folder can move them elsewhere;
+# the chosen folder is kept in the registry (HKCU\Software\DisplayDesktop, value DataFolder), not
+# in a file, so the old folder can be left empty and removed. Moving copies DisplayDesktop's own
+# files to the new folder (replacing the DisplayDesktop files already there), switches to it, then
+# deletes them from the old folder, and removes the old folder only if nothing else is left in it.
+#
+# A run keeps one folder from start to end (`settle`), so its files never end up split between two.
+# A chosen folder that can't be reached at start (`unreachable`) or stops working while the app runs
+# (`paths.failed`) is reported to the user (tray.py), who can choose another one.
+# A copy in test mode (DISPLAYDESKTOP_DATA set) never reads or changes the registry value, and never
+# falls back to the real folder.
 from __future__ import annotations
 
 import json
@@ -48,13 +47,13 @@ def default_folder() -> str:
 
 
 def _full_path(folder: str) -> bool:
-    """A drive or network path (D:\\x, \\\\server\\share\\x), not one relative to the current folder
-    or drive (\\x passes os.path.isabs)."""
+    # A drive or network path (D:\x, \\server\share\x), not one relative to the current folder
+    # or drive (\x passes os.path.isabs).
     return bool(folder) and bool(os.path.splitdrive(folder)[0]) and os.path.isabs(folder)
 
 
 def chosen_folder() -> str | None:
-    """The folder chosen in Settings (None: the default)."""
+    # The folder chosen in Settings (None: the default).
     if is_test_mode():
         return None
     try:
@@ -66,16 +65,16 @@ def chosen_folder() -> str | None:
 
 
 def current() -> str:
-    """The data folder in use: the test folder, else the one this run settled on, else the chosen
-    one, else the default."""
+    # The data folder in use: the test folder, else the one this run settled on, else the chosen
+    # one, else the default.
     return os.environ.get(DATA_ENV) or _in_use or chosen_folder() or default_folder()
 
 
 def _migrate(folder: str) -> None:
-    """Files an older version wrote without the prefix get their new names (never over a newer
-    file). Only in the default folder: the only one older versions wrote to (in a chosen folder a
-    settings.json may well be another program's). Journals are not renamed: `journals` reads the
-    older names too (then they are deleted)."""
+    # Files an older version wrote without the prefix get their new names (never over a newer
+    # file). Only in the default folder: the only one older versions wrote to (in a chosen folder a
+    # settings.json may well be another program's). Journals are not renamed: `journals` reads the
+    # older names too (then they are deleted).
     for name in MOVED:
         old, new = os.path.join(folder, name[len(PREFIX):]), os.path.join(folder, name)
         try:
@@ -86,11 +85,11 @@ def _migrate(folder: str) -> None:
 
 
 def settle() -> str:
-    """The folder this run uses, made if missing (paths.data_dir). Fixed at first use, so every file
-    of a run stays in one folder even if a chosen folder's drive comes and goes. A chosen folder
-    that cannot be made (its drive is gone) gives the default folder for this run and is kept in
-    `unreachable` (the user is told). A test copy never falls back: it must never touch the real
-    files."""
+    # The folder this run uses, made if missing (paths.data_dir). Fixed at first use, so every file
+    # of a run stays in one folder even if a chosen folder's drive comes and goes. A chosen folder
+    # that cannot be made (its drive is gone) gives the default folder for this run and is kept in
+    # `unreachable` (the user is told). A test copy never falls back: it must never touch the real
+    # files.
     global _in_use, unreachable
     test = os.environ.get(DATA_ENV)
     if test:
@@ -115,9 +114,9 @@ def settle() -> str:
 
 
 def journals(folder: str) -> list[str]:
-    """The crash journals a start reads: the one in `folder`, and in the default folder too
-    (a run that could not reach the chosen folder kept it there); in the default folder also the
-    names older versions used (paths.OLD_JOURNALS: only ever written there or in a test folder)."""
+    # The crash journals a start reads: the one in `folder`, and in the default folder too
+    # (a run that could not reach the chosen folder kept it there); in the default folder also the
+    # names older versions used (paths.OLD_JOURNALS: only ever written there or in a test folder).
     found = folder_journals(folder)
     if is_test_mode():
         return found + [os.path.join(folder, "hidden.json")]
@@ -139,12 +138,12 @@ def journals(folder: str) -> list[str]:
 
 
 def folder_journals(folder: str) -> list[str]:
-    """The journals one folder may hold: crashed runs' set aside (oldest first), then its own."""
+    # The journals one folder may hold: crashed runs' set aside (oldest first), then its own.
     return _set_aside(folder) + [os.path.join(folder, JOURNAL)]
 
 
 def _set_aside(folder: str) -> list[str]:
-    """Crashed runs' journals moved aside (not readable when found: DesktopManager), oldest first."""
+    # Crashed runs' journals moved aside (not readable when found: DesktopManager), oldest first.
     try:
         names = os.listdir(folder)
     except OSError:
@@ -170,7 +169,7 @@ BOOT_ID_KEY = r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Manageme
 
 
 def _boot_id() -> str:
-    """Windows' boot counter (one more at every boot; "" if it can't be read). No clock involved."""
+    # Windows' boot counter (one more at every boot; "" if it can't be read). No clock involved.
     try:
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, BOOT_ID_KEY) as key:
             value = winreg.QueryValueEx(key, "BootId")[0]
@@ -180,11 +179,11 @@ def _boot_id() -> str:
 
 
 def _left_journals() -> list[str]:
-    """Our journals kept in folders moves left (the new folder had none of ours yet), of this
-    Windows session only: each is stored with Windows' boot counter and the uptime it was registered
-    at; one from another boot (another counter, or an uptime greater than now's) can't match any
-    window: dropped, so an unplugged drive is not looked for at every start. The clock is never used:
-    a clock set in the meantime must not drop one. Test mode never touches the registry."""
+    # Our journals kept in folders moves left (the new folder had none of ours yet), of this
+    # Windows session only: each is stored with Windows' boot counter and the uptime it was registered
+    # at; one from another boot (another counter, or an uptime greater than now's) can't match any
+    # window: dropped, so an unplugged drive is not looked for at every start. The clock is never used:
+    # a clock set in the meantime must not drop one. Test mode never touches the registry.
     if is_test_mode():
         return []
     try:
@@ -218,7 +217,7 @@ def _left_journals() -> list[str]:
 
 
 def _raw_left() -> list[str]:
-    """The stored `path|uptime` entries as they are."""
+    # The stored `path|uptime` entries as they are.
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, KEY) as key:
             value = winreg.QueryValueEx(key, LEFT_JOURNAL)[0]
@@ -241,7 +240,7 @@ def _store_entries(entries: list[str]) -> None:
 
 
 def _store_left(paths_: list[str]) -> None:
-    """Keeps exactly these (with the uptime each was registered at; new ones get now's)."""
+    # Keeps exactly these (with the uptime each was registered at; new ones get now's).
     if is_test_mode():
         return
     known = {}
@@ -252,12 +251,12 @@ def _store_left(paths_: list[str]) -> None:
 
 
 def add_left_journal(path: str) -> None:
-    """A move kept our journal in the folder it left: the next start reads it there."""
+    # A move kept our journal in the folder it left: the next start reads it there.
     _store_left(_left_journals() + [path])
 
 
 def forget_left_journal(path: str) -> None:
-    """That journal is gone (deleted once ours was written in the new folder)."""
+    # That journal is gone (deleted once ours was written in the new folder).
     left = _left_journals()
     if any(same(path, p) for p in left):
         _store_left([p for p in left if not same(path, p)])
@@ -268,7 +267,7 @@ ENDED_KEEP = 32           # the most recent ones kept
 
 
 def _ended_entries() -> list[str]:
-    """`writer|BootId[|h1,h2...]` entries of this boot (others dropped on the next store)."""
+    # `writer|BootId[|h1,h2...]` entries of this boot (others dropped on the next store).
     if is_test_mode():
         return []
     try:
@@ -282,10 +281,10 @@ def _ended_entries() -> list[str]:
 
 
 def add_ended_run(writer: str, still_hidden: list[int] = ()) -> bool:
-    """A run ended, with these of its windows still hidden (it could not show them; normally none):
-    a journal of it left anywhere (a folder offline at exit) only ever shows those (the others may
-    have been hidden by their own apps since). Recorded again, the entry is replaced. Returns whether
-    it is recorded."""
+    # A run ended, with these of its windows still hidden (it could not show them; normally none):
+    # a journal of it left anywhere (a folder offline at exit) only ever shows those (the others may
+    # have been hidden by their own apps since). Recorded again, the entry is replaced. Returns whether
+    # it is recorded.
     boot = _boot_id()
     if is_test_mode() or not boot or not writer:
         return False
@@ -300,8 +299,8 @@ def add_ended_run(writer: str, still_hidden: list[int] = ()) -> bool:
 
 
 def ended_run(writer) -> set[int] | None:
-    """That run ended in this boot: the windows it left hidden (a journal of it shows only those;
-    usually none). None: not an ended run (a crash: its journal shows all it lists)."""
+    # That run ended in this boot: the windows it left hidden (a journal of it shows only those;
+    # usually none). None: not an ended run (a crash: its journal shows all it lists).
     if not (isinstance(writer, str) and writer):
         return None
     for v in _ended_entries():
@@ -316,13 +315,13 @@ SHOWN_VARIABLES = ("LOCALAPPDATA", "APPDATA", "USERPROFILE")  # most specific fi
 
 
 def expand(text: str) -> str:
-    """A folder as typed: environment variables (%LOCALAPPDATA% ...) expanded. Only %NAME%: a `$` in
-    a folder name stays as it is (os.path.expandvars would also expand $NAME and ${NAME})."""
+    # A folder as typed: environment variables (%LOCALAPPDATA% ...) expanded. Only %NAME%: a `$` in
+    # a folder name stays as it is (os.path.expandvars would also expand $NAME and ${NAME}).
     return _UNKNOWN_VARIABLE.sub(lambda m: os.environ.get(m.group(0)[1:-1], m.group(0)), text.strip())
 
 
 def shown(folder: str) -> str:
-    """A folder as Settings shows it: %LOCALAPPDATA%\\DisplayDesktop rather than C:\\Users\\..."""
+    # A folder as Settings shows it: %LOCALAPPDATA%\DisplayDesktop rather than C:\Users\...
     norm = os.path.normpath(folder)
     for var in SHOWN_VARIABLES:
         base = os.environ.get(var)
@@ -337,13 +336,13 @@ def shown(folder: str) -> str:
 
 
 def same(a: str, b: str) -> bool:
-    """The same path, written the same way (text only: no disk access, used while typing)."""
+    # The same path, written the same way (text only: no disk access, used while typing).
     return os.path.normcase(os.path.normpath(expand(a))) == os.path.normcase(os.path.normpath(expand(b)))
 
 
 def same_on_disk(a: str, b: str) -> bool:
-    """The same folder, also when reached another way (a junction or link, a mapped drive and its
-    network path, a short 8.3 name, a trailing dot)."""
+    # The same folder, also when reached another way (a junction or link, a mapped drive and its
+    # network path, a short 8.3 name, a trailing dot).
     if same(a, b):
         return True
     a, b = os.path.normpath(expand(a)), os.path.normpath(expand(b))
@@ -360,16 +359,16 @@ def is_default(folder: str | None = None) -> bool:
 
 
 def default_in_use() -> bool:
-    """The default folder is used and no other folder is chosen (Settings greys Default then). A run
-    that could not reach the chosen folder uses the default one but still has a choice to forget."""
+    # The default folder is used and no other folder is chosen (Settings greys Default then). A run
+    # that could not reach the chosen folder uses the default one but still has a choice to forget.
     return is_default() and (is_test_mode() or chosen_folder() is None)
 
 
 def has_data(folder: str) -> bool:
-    """`folder` holds DisplayDesktop settings or desktops worth keeping: one of its files (the crash
-    journal aside: it only matters to the run that wrote it) reads as a JSON object, or is there but
-    can't be read now (held, a cloud file not available offline: never taken as "nothing saved",
-    so a move never replaces it unasked). A folder that failed this run counts as having none."""
+    # `folder` holds DisplayDesktop settings or desktops worth keeping: one of its files (the crash
+    # journal aside: it only matters to the run that wrote it) reads as a JSON object, or is there but
+    # can't be read now (held, a cloud file not available offline: never taken as "nothing saved",
+    # so a move never replaces it unasked). A folder that failed this run counts as having none.
     folder = os.path.normpath(expand(folder))
     if paths.failed(folder) and same(folder, current()):
         return False  # (the folder in use failed: what it holds can't be read; another one is checked)
@@ -406,7 +405,7 @@ def has_data(folder: str) -> bool:
 
 
 def problem(folder: str) -> str | None:
-    """Why `folder` cannot hold the data (None: it can). Environment variables may be used."""
+    # Why `folder` cannot hold the data (None: it can). Environment variables may be used.
     folder = expand(folder)
     if _UNKNOWN_VARIABLE.search(folder):
         return "Unknown variable in the folder."
@@ -418,13 +417,13 @@ def problem(folder: str) -> str | None:
 
 
 def _store(folder: str | None) -> None:
-    """Remembers the chosen folder (None: back to the default, the value is removed, and the key
-    too when nothing else is stored in it)."""
+    # Remembers the chosen folder (None: back to the default, the value is removed, and the key
+    # too when nothing else is stored in it).
     _set_value(VALUE_NAME, folder)
 
 
 def _set_value(name: str, text: str | None) -> None:
-    """A string value under KEY; None removes it (and the key when nothing else is stored in it)."""
+    # A string value under KEY; None removes it (and the key when nothing else is stored in it).
     if text is None:
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, KEY, 0, winreg.KEY_SET_VALUE | winreg.KEY_QUERY_VALUE) as key:
@@ -453,7 +452,7 @@ def _remove(path: str) -> None:
 
 
 def _made_levels(folder: str) -> list[str]:
-    """The folders os.makedirs(folder) will create, deepest first (to remove them again)."""
+    # The folders os.makedirs(folder) will create, deepest first (to remove them again).
     levels, cur = [], os.path.normpath(folder)
     while cur and not os.path.exists(cur):
         levels.append(cur)
@@ -465,8 +464,8 @@ def _made_levels(folder: str) -> list[str]:
 
 
 def _switch(switch, folder: str) -> bool:
-    """Runs the app's switch to `folder` (it returns False when it could not write its journal
-    there). An error in it must not leave the move half told: the folder has changed by then."""
+    # Runs the app's switch to `folder` (it returns False when it could not write its journal
+    # there). An error in it must not leave the move half told: the folder has changed by then.
     if switch is None:
         return True
     try:
@@ -478,27 +477,27 @@ def _switch(switch, folder: str) -> bool:
 
 
 def unreadable_in(folder: str) -> list[str]:
-    """`folder`'s settings files that can't be read at all (Settings Folder's Apply / Default checks the
-    folder chosen first: one with any is never switched to). Not the crash journal: a damaged one is
-    told and removed when read (Recovery, Restore Hidden Windows), never a reason to refuse."""
+    # `folder`'s settings files that can't be read at all (Settings Folder's Apply / Default checks the
+    # folder chosen first: one with any is never switched to). Not the crash journal: a damaged one is
+    # told and removed when read (Recovery, Restore Hidden Windows), never a reason to refuse.
     return paths.unreadable_files(os.path.normpath(expand(folder)))
 
 
 def move_to(new: str, switch=None, keep_new: bool = False) -> str:
-    """Moves the data to `new` (the default folder when it is the default). Other files are never
-    touched, and only one folder's DisplayDesktop data is kept:
-    - keep_new=False (the current data is kept): the new folder then holds exactly the old folder's
-      DisplayDesktop files (the same names there are replaced, and DisplayDesktop files there the
-      old folder doesn't have are removed: they would otherwise take effect).
-    - keep_new=True (the new folder already has data, and the user chose it): nothing is copied;
-      the app switches to that folder's settings and saved desktops (Settings asks first when
-      both folders have data).
-    If anything fails, the new folder is put back as it was (folders made for the move are removed
-    again) and the app keeps the old folder. `switch(new)` is called once the files are in place,
-    before the old ones are deleted (the app points its files at the new folder there and writes
-    what it knows: the journal, places, and whatever the new folder lacks). An old folder that
-    can't be read (it failed while running) is neither read nor cleaned up. Returns the new
-    folder. Raises OSError."""
+    # Moves the data to `new` (the default folder when it is the default). Other files are never
+    # touched, and only one folder's DisplayDesktop data is kept:
+    # - keep_new=False (the current data is kept): the new folder then holds exactly the old folder's
+    #   DisplayDesktop files (the same names there are replaced, and DisplayDesktop files there the
+    #   old folder doesn't have are removed: they would otherwise take effect).
+    # - keep_new=True (the new folder already has data, and the user chose it): nothing is copied;
+    #   the app switches to that folder's settings and saved desktops (Settings asks first when
+    #   both folders have data).
+    # If anything fails, the new folder is put back as it was (folders made for the move are removed
+    # again) and the app keeps the old folder. `switch(new)` is called once the files are in place,
+    # before the old ones are deleted (the app points its files at the new folder there and writes
+    # what it knows: the journal, places, and whatever the new folder lacks). An old folder that
+    # can't be read (it failed while running) is neither read nor cleaned up. Returns the new
+    # folder. Raises OSError.
     global _in_use, unreachable, kept_new, settings_not_copied, left_working
     if is_test_mode():
         raise OSError("not in test mode")

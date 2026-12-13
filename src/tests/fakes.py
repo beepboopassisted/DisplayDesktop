@@ -1,5 +1,5 @@
-"""A simulated Windows for testing the core logic: windows, monitors, z-order, focus, a clock.
-Implements the same functions DesktopManager and WindowLayout call on the native module."""
+# A simulated Windows for testing the core logic: windows, monitors, z-order, focus, a clock.
+# Implements the same functions DesktopManager and WindowLayout call on the native module.
 from __future__ import annotations
 
 import contextlib
@@ -72,8 +72,8 @@ class FakeWin:
         return tuple(r) if self._scale == 1.0 else tuple(int(round(v / self._scale)) for v in r)
 
     def _maximized_frame(self, rect):
-        """Where a window maximizes: the work area of the display its restored position is on,
-        with an 8 px border overhang."""
+        # Where a window maximizes: the work area of the display its restored position is on,
+        # with an 8 px border overhang.
         cx, cy = (rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2
         scr = next((s for s in self.screen_list if s.bounds[0] <= cx < s.bounds[2] and s.bounds[1] <= cy < s.bounds[3]),
                    self.screen_list[0])
@@ -105,8 +105,8 @@ class FakeWin:
         self.tick += ms
 
     def reboot(self) -> None:
-        """The computer restarts: every window is gone, the uptime starts again, and new windows get
-        new handles and process ids (so handles and pids of the last boot mean nothing)."""
+        # The computer restarts: every window is gone, the uptime starts again, and new windows get
+        # new handles and process ids (so handles and pids of the last boot mean nothing).
         for h in list(self.windows):
             self.close(h)
         self.wall_shift = getattr(self, "wall_shift", 0) + self.tick + 30_000  # the clock keeps going
@@ -116,8 +116,8 @@ class FakeWin:
         self.logon += 1  # (a new sign-in)
 
     def set_clock(self, seconds: float) -> None:
-        """The wall clock is set forward or back (time sync, the user): uptime and process start
-        times do not change."""
+        # The wall clock is set forward or back (time sync, the user): uptime and process start
+        # times do not change.
         self.wall_shift = getattr(self, "wall_shift", 0) + int(seconds * 1000)
 
     # ---- the native API
@@ -266,7 +266,7 @@ class FakeWin:
         return self.monitor_ids.get(device, "")
 
     def display_name(self, monitor_id):
-        """The display name of a monitor path (monitor_names, else the path itself)."""
+        # The display name of a monitor path (monitor_names, else the path itself).
         return self.monitor_names.get(monitor_id, monitor_id)
 
     def get_work_area(self, device):
@@ -296,8 +296,8 @@ class FakeWin:
         return min(self.screen_list, key=dist).device
 
     def _workspace(self, h):
-        """Where workspace coordinates start, as Get/SetWindowPlacement use them for windows that are
-        not tool windows: the top-left of the main display's work area (in this DPI view)."""
+        # Where workspace coordinates start, as Get/SetWindowPlacement use them for windows that are
+        # not tool windows: the top-left of the main display's work area (in this DPI view).
         w = self.windows.get(h)
         main = next((s for s in self.screen_list if s.primary), None)
         if w is None or main is None or w.exstyle & N.WS_EX_TOOLWINDOW:
@@ -366,11 +366,11 @@ class FakeWin:
         return 1_700_000_000 + (self.tick + getattr(self, "wall_shift", 0)) / 1000
 
     def process_command_line(self, pid):
-        """A process's command line (command_lines, else "": not readable)."""
+        # A process's command line (command_lines, else "": not readable).
         return getattr(self, "command_lines", {}).get(pid, "")
 
     def window_app_id(self, h):
-        """A packaged app's id (app_ids by window, else "": not packaged)."""
+        # A packaged app's id (app_ids by window, else "": not packaged).
         return getattr(self, "app_ids", {}).get(h, "")
 
     def running_app_ids(self):
@@ -380,11 +380,11 @@ class FakeWin:
         self.started_apps = getattr(self, "started_apps", []) + [app_id]
 
     def running_programs(self):
-        """Lowercased program paths running now (the windows' programs)."""
+        # Lowercased program paths running now (the windows' programs).
         return {w.exe.lower() for w in self.windows.values()}
 
     def process_started(self, pid):
-        """A process's start time: unique to that process in that boot (0 = unknown pid)."""
+        # A process's start time: unique to that process in that boot (0 = unknown pid).
         return (getattr(self, "boots", 0) + 1) * 10**12 + pid if pid else 0
 
 
@@ -394,7 +394,7 @@ SETUP = ("MON-A", "MON-B")  # FakeWin's two monitors' display names (display_nam
 
 
 def layout_data(windows=(), showing=None, displays=SETUP) -> dict:
-    """layout.json holding one setup: its saved windows and shown desktops."""
+    # layout.json holding one setup: its saved windows and shown desktops.
     s = {"Displays": sorted(displays), "Windows": list(windows)}
     if showing is not None:
         s["Showing"] = dict(showing)
@@ -402,7 +402,7 @@ def layout_data(windows=(), showing=None, displays=SETUP) -> dict:
 
 
 def places_data(windows=(), desktops=None, displays=SETUP, **top) -> dict:
-    """places.json holding one setup (top: Updated, UptimeMs)."""
+    # places.json holding one setup (top: Updated, UptimeMs).
     s = {"Displays": sorted(displays), "Windows": list(windows)}
     if desktops is not None:
         s["Desktops"] = dict(desktops)
@@ -410,23 +410,23 @@ def places_data(windows=(), desktops=None, displays=SETUP, **top) -> dict:
 
 
 def showing_data(showing, displays=SETUP) -> dict:
-    """showing.json holding one setup."""
+    # showing.json holding one setup.
     return {"Setups": [{"Displays": sorted(displays), "Showing": dict(showing)}]}
 
 
 def setup_of(data: dict, displays=SETUP) -> dict:
-    """The object of one setup in a layout/places/showing file ({} if it has none)."""
+    # The object of one setup in a layout/places/showing file ({} if it has none).
     want = sorted(displays)
     return next((s for s in data.get("Setups") or [] if sorted(s.get("Displays") or []) == want), {})
 
 
 def all_windows(data: dict) -> list:
-    """Every setup's Windows of a read layout/places file, in file order."""
+    # Every setup's Windows of a read layout/places file, in file order.
     return [e for s in data.get("Setups") or [] for e in s.get("Windows") or []]
 
 
 def all_showing(data: dict) -> dict:
-    """Every setup's Showing of a read layout/showing file, merged (display name -> desktop)."""
+    # Every setup's Showing of a read layout/showing file, merged (display name -> desktop).
     out = {}
     for s in data.get("Setups") or []:
         out.update(s.get("Showing") or {})
@@ -434,7 +434,7 @@ def all_showing(data: dict) -> dict:
 
 
 def all_desktops(data: dict) -> dict:
-    """Every setup's Desktops of a read places file, merged (display name -> count)."""
+    # Every setup's Desktops of a read places file, merged (display name -> count).
     out = {}
     for s in data.get("Setups") or []:
         out.update(s.get("Desktops") or {})

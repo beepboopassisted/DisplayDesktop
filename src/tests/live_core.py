@@ -1,9 +1,8 @@
-"""Live test of the core against real windows (run explicitly: python -B src/tests/live_core.py).
-
-A real DesktopManager hides/shows/places real test windows (opened by winhelper.py in another
-process) on the real monitors. It is scoped to the helper processes, so none of the user's own
-windows are touched; the data folder is a temporary one. Everything is restored and deleted at the end.
-"""
+# Live test of the core against real windows (run explicitly: python -B src/tests/live_core.py).
+#
+# A real DesktopManager hides/shows/places real test windows (opened by winhelper.py in another
+# process) on the real monitors. It is scoped to the helper processes, so none of the user's own
+# windows are touched; the data folder is a temporary one. Everything is restored and deleted at the end.
 from __future__ import annotations
 
 import contextlib
@@ -46,9 +45,9 @@ _BringWindowToTop = N._f(N.user32, "BringWindowToTop", N.BOOL, N.H)
 
 
 def force_foreground(h: int) -> bool:
-    """SetForegroundWindow from a background test process. Windows' foreground lock refuses it
-    (the real app is allowed because it just received the hotkey), so attach to the input of the
-    current foreground thread first."""
+    # SetForegroundWindow from a background test process. Windows' foreground lock refuses it
+    # (the real app is allowed because it just received the hotkey), so attach to the input of the
+    # current foreground thread first.
     me = _GetCurrentThreadId()
     fg = N.get_foreground()
     other = _GetWindowThreadProcessId(fg, None) if fg else 0
@@ -81,10 +80,10 @@ def _run(command: str) -> str:
 
 @contextlib.contextmanager
 def real_app_stopped():
-    """The user's own DisplayDesktop must not run during a live test: it manages the test windows
-    too, and in its first two minutes it puts windows of the same program and title back where it
-    last saw them (it recorded earlier test windows), moving them mid-test. It is stopped the clean
-    way (run stop: every window shown), and started again afterwards if it was running."""
+    # The user's own DisplayDesktop must not run during a live test: it manages the test windows
+    # too, and in its first two minutes it puts windows of the same program and title back where it
+    # last saw them (it recorded earlier test windows), moving them mid-test. It is stopped the clean
+    # way (run stop: every window shown), and started again afterwards if it was running.
     from src import cli
     running = cli.is_running()
     if running:
@@ -165,9 +164,9 @@ EVENT_OBJECT_SHOW = 0x8002
 
 
 class ShowWatch:
-    """Records every time a window of a process becomes visible (EVENT_OBJECT_SHOW), so a window
-    that flashes on screen for a moment is caught too. Events arrive through this thread's
-    messages: call pump() before reading `shown`."""
+    # Records every time a window of a process becomes visible (EVENT_OBJECT_SHOW), so a window
+    # that flashes on screen for a moment is caught too. Events arrive through this thread's
+    # messages: call pump() before reading `shown`.
 
     def __init__(self, pid: int):
         self.shown: list[int] = []

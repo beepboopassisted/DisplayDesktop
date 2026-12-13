@@ -1,21 +1,20 @@
-"""Encrypt Settings (Settings > Advanced): every data file (settings, saved desktops, places, shown
-desktops, the crash journal) written encrypted with a key the user types.
-
-File format: MAGIC (the marker: "this is a DisplayDesktop encrypted file"), a 16-byte salt, a
-12-byte nonce, the 16-byte tag, then the ciphertext. AES-256-GCM (Windows' own bcrypt.dll: no
-dependencies) with the MAGIC as associated data; the key comes from the typed text by
-PBKDF2-HMAC-SHA256 (hashlib, ITERATIONS) with the salt. So a file is one of three kinds:
-- plain JSON (encryption off, or written before it was turned on): read as before;
-- ours (starts with MAGIC): read with a key that opens it (the tag proves it), else `Locked` (an
-  OSError: every reader then treats it as "can't read now", never written over, and the app asks
-  for the key: `on_locked`);
-- anything else: damaged, as before.
-
-Whether encryption is on comes from the files themselves (any data file of the folder starting with
-MAGIC), never from a setting inside them. The key may be remembered on this PC (Settings > Remember
-Key): stored in the registry protected by Windows (DPAPI: only this Windows account on this PC can
-read it); otherwise it is asked for at every start (the app can't read its files without it).
-"""
+# Encrypt Settings (Settings > Advanced): every data file (settings, saved desktops, places, shown
+# desktops, the crash journal) written encrypted with a key the user types.
+#
+# File format: MAGIC (the marker: "this is a DisplayDesktop encrypted file"), a 16-byte salt, a
+# 12-byte nonce, the 16-byte tag, then the ciphertext. AES-256-GCM (Windows' own bcrypt.dll: no
+# dependencies) with the MAGIC as associated data; the key comes from the typed text by
+# PBKDF2-HMAC-SHA256 (hashlib, ITERATIONS) with the salt. So a file is one of three kinds:
+# - plain JSON (encryption off, or written before it was turned on): read as before;
+# - ours (starts with MAGIC): read with a key that opens it (the tag proves it), else `Locked` (an
+#   OSError: every reader then treats it as "can't read now", never written over, and the app asks
+#   for the key: `on_locked`);
+# - anything else: damaged, as before.
+#
+# Whether encryption is on comes from the files themselves (any data file of the folder starting with
+# MAGIC), never from a setting inside them. The key may be remembered on this PC (Settings > Remember
+# Key): stored in the registry protected by Windows (DPAPI: only this Windows account on this PC can
+# read it); otherwise it is asked for at every start (the app can't read its files without it).
 from __future__ import annotations
 
 import ctypes
@@ -35,7 +34,8 @@ KEY_VALUE = "Key"  # registry value (in datafolder.KEY): the remembered key, DPA
 
 
 class Locked(OSError):
-    """Our encrypted file, and no known key opens it (wrong key, or none entered yet)."""
+    # Our encrypted file, and no known key opens it (wrong key, or none entered yet).
+    pass
 
 
 # ---- Windows CNG (bcrypt.dll): AES-GCM. bcrypt.dll, crypt32.dll and hashlib (OpenSSL) are loaded on
@@ -46,7 +46,7 @@ _cng_fns: tuple | None = None
 
 
 def _cng() -> tuple:
-    """(Open, SetProperty, GenerateKey, Encrypt, Decrypt, DestroyKey, Close) of bcrypt.dll."""
+    # (Open, SetProperty, GenerateKey, Encrypt, Decrypt, DestroyKey, Close) of bcrypt.dll.
     global _cng_fns
     if _cng_fns is None:
         b = N._load("bcrypt.dll")
@@ -72,8 +72,8 @@ class _AuthInfo(Structure):  # BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO
 
 
 def _gcm(key: bytes, nonce: bytes, data: bytes, tag: bytes | None) -> tuple[bytes, bytes] | None:
-    """AES-GCM: encrypts (tag None; returns (ciphertext, tag)) or decrypts (returns (plaintext, tag);
-    None when the tag doesn't match: the wrong key, or not what was written)."""
+    # AES-GCM: encrypts (tag None; returns (ciphertext, tag)) or decrypts (returns (plaintext, tag);
+    # None when the tag doesn't match: the wrong key, or not what was written).
     _Open, _SetProperty, _GenerateKey, _Encrypt, _Decrypt, _DestroyKey, _Close = _cng()
     alg, hkey = N.H(), N.H()
     if _Open(byref(alg), "AES", None, 0) != 0:
@@ -127,7 +127,7 @@ def _aes_key(key: str, salt: bytes) -> bytes:
 
 
 def is_ours(raw: bytes) -> bool:
-    """Starts with the marker: a DisplayDesktop encrypted file (not just some other file)."""
+    # Starts with the marker: a DisplayDesktop encrypted file (not just some other file).
     return raw.startswith(MAGIC)
 
 
@@ -148,7 +148,7 @@ def encrypt(text: str, key: str | None = None) -> bytes:
 
 
 def opens(raw: bytes, key: str) -> str | None:
-    """The text of our file `raw` if `key` opens it, else None."""
+    # The text of our file `raw` if `key` opens it, else None.
     if len(raw) < HEADER_LEN:
         return None
     p = len(MAGIC)
@@ -163,8 +163,8 @@ def opens(raw: bytes, key: str) -> str | None:
 
 
 def decode(raw: bytes, path: str = "") -> str:
-    """A data file's text: plain (a byte-order mark is fine), or ours opened with a known key.
-    Raises Locked (and tells `on_locked`) when it is ours and no known key opens it."""
+    # A data file's text: plain (a byte-order mark is fine), or ours opened with a known key.
+    # Raises Locked (and tells `on_locked`) when it is ours and no known key opens it.
     if not is_ours(raw):
         return raw.decode("utf-8-sig")
     for key in ([_key] if _key else []) + [k for k in _keys if k != _key]:
@@ -180,12 +180,12 @@ def decode(raw: bytes, path: str = "") -> str:
 
 
 def encode(text: str) -> bytes:
-    """A data file's bytes: encrypted while encryption is on, else plain UTF-8."""
+    # A data file's bytes: encrypted while encryption is on, else plain UTF-8.
     return encrypt(text) if enabled and _key else text.encode("utf-8")
 
 
 def use(key: str | None, on: bool) -> None:
-    """The key in use and whether new files are written encrypted (Settings, the key popup)."""
+    # The key in use and whether new files are written encrypted (Settings, the key popup).
     global _key, enabled, _salt
     if key and key not in _keys:
         _keys.append(key)
@@ -196,7 +196,7 @@ def use(key: str | None, on: bool) -> None:
 
 
 def add_key(key: str) -> None:
-    """A key entered in the popup: tried on files of any folder from now on."""
+    # A key entered in the popup: tried on files of any folder from now on.
     if key and key not in _keys:
         _keys.append(key)
 
@@ -206,7 +206,7 @@ def key() -> str | None:
 
 
 def reset() -> None:
-    """Tests: back to no encryption, no keys."""
+    # Tests: back to no encryption, no keys.
     global enabled, _key, _salt
     enabled, _key, _salt = False, None, None
     _keys.clear()
@@ -229,13 +229,13 @@ def _raw(path: str, size: int = -1) -> bytes | None:
 
 
 def folder_encrypted(folder: str) -> bool:
-    """Any of the folder's data files is ours (encryption is on for it): only their marker's bytes are
-    read (every start asks this)."""
+    # Any of the folder's data files is ours (encryption is on for it): only their marker's bytes are
+    # read (every start asks this).
     return any((raw := _raw(p, len(MAGIC))) is not None and is_ours(raw) for p in _data_files(folder))
 
 
 def unlocks(folder: str, key: str) -> bool:
-    """`key` opens every encrypted data file of the folder (and there is at least one)."""
+    # `key` opens every encrypted data file of the folder (and there is at least one).
     found = False
     for p in _data_files(folder):
         raw = _raw(p)
@@ -247,9 +247,9 @@ def unlocks(folder: str, key: str) -> bool:
 
 
 def recode_folder(folder: str) -> list[str]:
-    """Rewrites every data file of the folder the current way (encrypted with the key in use, or
-    plain): after Encrypt Settings is turned on or off or the key changes. Returns the files it could
-    not rewrite (not opened by a known key, or not writable): those keep their old form."""
+    # Rewrites every data file of the folder the current way (encrypted with the key in use, or
+    # plain): after Encrypt Settings is turned on or off or the key changes. Returns the files it could
+    # not rewrite (not opened by a known key, or not writable): those keep their old form.
     from . import paths
     failed = []
     for p in _data_files(folder):
@@ -281,7 +281,7 @@ _dpapi_fns: tuple | None = None
 
 
 def _dpapi_api() -> tuple:
-    """(CryptProtectData, CryptUnprotectData, LocalFree): crypt32.dll loaded on first use."""
+    # (CryptProtectData, CryptUnprotectData, LocalFree): crypt32.dll loaded on first use.
     global _dpapi_fns
     if _dpapi_fns is None:
         c = N._load("crypt32.dll")
@@ -303,7 +303,7 @@ _CPUID_CODE = bytes.fromhex("53 89C8 89D1 0FA2 418900 41895804 41894808 4189500C
 
 
 def _cpuid_x64(leaves: list[int]) -> list[tuple[int, int, int, int]]:
-    """The CPUID instruction (no Win32 API gives it): a few bytes of machine code run once."""
+    # The CPUID instruction (no Win32 API gives it): a few bytes of machine code run once.
     mem = N.code_alloc(_CPUID_CODE)  # (OSError when it can't be made)
     try:
         fn = ctypes.CFUNCTYPE(None, ctypes.c_int, ctypes.c_int, POINTER(ctypes.c_uint32))(mem)
@@ -318,9 +318,9 @@ def _cpuid_x64(leaves: list[int]) -> list[tuple[int, int, int, int]]:
 
 
 def cpu_identity() -> bytes:
-    """What identifies this PC's processor (CPUID: vendor; signature and features, as Windows'
-    ProcessorId; brand string; the per-core APIC id left out), or, where CPUID can't run (not x64),
-    the processor description Windows keeps. Only ever used hashed (`entropy`)."""
+    # What identifies this PC's processor (CPUID: vendor; signature and features, as Windows'
+    # ProcessorId; brand string; the per-core APIC id left out), or, where CPUID can't run (not x64),
+    # the processor description Windows keeps. Only ever used hashed (`entropy`).
     import platform
     import sys
     if sys.maxsize > 2 ** 32 and platform.machine().upper() in ("AMD64", "X86_64"):
@@ -342,9 +342,9 @@ _entropy: bytes | None = None
 
 
 def entropy() -> bytes:
-    """DPAPI's extra secret for the remembered key: a one-way hash (SHA-256) of this processor's
-    identity, never written anywhere and not in the source: a new processor means typing the key
-    again."""
+    # DPAPI's extra secret for the remembered key: a one-way hash (SHA-256) of this processor's
+    # identity, never written anywhere and not in the source: a new processor means typing the key
+    # again.
     global _entropy
     if _entropy is None:
         import hashlib
@@ -353,9 +353,9 @@ def entropy() -> bytes:
 
 
 def _dpapi(data: bytes, protect: bool, entropy: bytes | None = None) -> bytes | None:
-    """Windows' DPAPI: encrypted for this Windows account on this PC only (the registry never holds
-    the key as text), with the processor's hash (`entropy()`) besides: a program that just asks
-    DPAPI to decrypt the value for the same account gets nothing without it."""
+    # Windows' DPAPI: encrypted for this Windows account on this PC only (the registry never holds
+    # the key as text), with the processor's hash (`entropy()`) besides: a program that just asks
+    # DPAPI to decrypt the value for the same account gets nothing without it.
     entropy = entropy if entropy is not None else globals()["entropy"]()
     _Protect, _Unprotect, _LocalFree = _dpapi_api()
     buf = ctypes.create_string_buffer(data, len(data))
@@ -373,7 +373,7 @@ def _dpapi(data: bytes, protect: bool, entropy: bytes | None = None) -> bytes | 
 
 
 def stored_key() -> str | None:
-    """The key remembered on this PC (Remember Key), or None. Test mode never reads it."""
+    # The key remembered on this PC (Remember Key), or None. Test mode never reads it.
     from . import datafolder, paths
     if paths.is_test_mode():
         return None
@@ -392,8 +392,8 @@ def stored_key() -> str | None:
 
 
 def remember(key: str | None) -> bool:
-    """Remembers `key` on this PC (DPAPI-protected, registry), or forgets it (None). Test mode never
-    touches the registry. Returns whether it worked."""
+    # Remembers `key` on this PC (DPAPI-protected, registry), or forgets it (None). Test mode never
+    # touches the registry. Returns whether it worked.
     from . import datafolder, paths
     if paths.is_test_mode():
         return False

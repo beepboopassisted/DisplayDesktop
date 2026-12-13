@@ -1,8 +1,8 @@
-"""Check For Updates (Settings): the version of the latest GitHub release against this one.
-
-Only when the user clicks the button: one HTTPS request to the GitHub API (no account, nothing about
-this PC sent besides what any web request carries), never in the background, never at start. The
-network modules are loaded on that first click only."""
+# Check For Updates (Settings): the version of the latest GitHub release against this one.
+#
+# Only when the user clicks the button: one HTTPS request to the GitHub API (no account, nothing about
+# this PC sent besides what any web request carries), never in the background, never at start. The
+# network modules are loaded on that first click only.
 from __future__ import annotations
 
 from collections import namedtuple
@@ -17,7 +17,7 @@ Latest = namedtuple("Latest", "version url size", defaults=(0,))
 
 
 def parse(v) -> tuple[int, ...] | None:
-    """"1.0.5" (a "v" in front allowed) -> (1, 0, 5); None for anything else."""
+    # "1.0.5" (a "v" in front allowed) -> (1, 0, 5); None for anything else.
     if not isinstance(v, str):
         return None
     parts = v.strip().lstrip("vV").split(".")
@@ -27,8 +27,8 @@ def parse(v) -> tuple[int, ...] | None:
 
 
 def compare(current: str, latest: str) -> str:
-    """NEWER: a newer release exists; SAME; OLDER: the latest release is older than this version.
-    ValueError when either isn't a version."""
+    # NEWER: a newer release exists; SAME; OLDER: the latest release is older than this version.
+    # ValueError when either isn't a version.
     a, b = parse(current), parse(latest)
     if a is None or b is None:
         raise ValueError(f"not a version: {current if a is None else latest!r}")
@@ -38,8 +38,8 @@ def compare(current: str, latest: str) -> str:
 
 
 def from_release(data) -> Latest:
-    """The API's release (JSON object) -> Latest: its tag, and its zip (DisplayDesktop-<tag>.zip; else
-    the release page). ValueError for anything that is not a release with a version tag."""
+    # The API's release (JSON object) -> Latest: its tag, and its zip (DisplayDesktop-<tag>.zip; else
+    # the release page). ValueError for anything that is not a release with a version tag.
     if not isinstance(data, dict):
         raise ValueError("not a release")
     tag = data.get("tag_name")
@@ -61,13 +61,13 @@ def from_release(data) -> Latest:
 
 
 def zip_url(version: str) -> str:
-    """The only download Update Now accepts: this project's release zip for that version."""
+    # The only download Update Now accepts: this project's release zip for that version.
     return f"https://github.com/{REPO}/releases/download/{version}/DisplayDesktop-{version}.zip"
 
 
 def fetch(timeout: float = TIMEOUT_S) -> Latest:
-    """The latest release from GitHub (blocks: call it off the UI thread). OSError (no network, an
-    HTTP error, a timeout) or ValueError (an answer that isn't a release)."""
+    # The latest release from GitHub (blocks: call it off the UI thread). OSError (no network, an
+    # HTTP error, a timeout) or ValueError (an answer that isn't a release).
     import json
     from . import __version__
     status, body = https_get(API_HOST, API_PATH, f"DisplayDesktop/{__version__}",
@@ -124,8 +124,8 @@ def _failed(what: str) -> OSError:
 
 
 def download(url: str, timeout: float = 60, limit: int = 32 << 20) -> bytes:
-    """GET an https:// URL (redirects followed: GitHub sends release files from another host) -> its
-    body. OSError when it can't be had, isn't HTTP 200, or is larger than `limit`."""
+    # GET an https:// URL (redirects followed: GitHub sends release files from another host) -> its
+    # body. OSError when it can't be had, isn't HTTP 200, or is larger than `limit`.
     from . import __version__
     if not url.startswith("https://"):
         raise OSError("not an https link")
@@ -139,7 +139,7 @@ def download(url: str, timeout: float = 60, limit: int = 32 << 20) -> bytes:
 
 
 def https_get(host: str, path: str, agent: str, headers: str, timeout: float, limit: int = 1 << 20):
-    """GET https://host/path -> (HTTP status, body up to `limit` bytes). OSError when it can't be made."""
+    # GET https://host/path -> (HTTP status, body up to `limit` bytes). OSError when it can't be made.
     import ctypes
     from ctypes import wintypes as w
     api = _api()

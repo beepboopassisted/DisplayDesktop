@@ -1,14 +1,13 @@
-"""Overview (Mission Control-like, Ctrl+Alt+Up): every monitor and desktop shown as cards, each with a
-grid of window preview tiles. Click a tile to go to that window; drag it onto another desktop card
-to move it; drag a card title onto another card of the same monitor to swap the two desktops (their
-numbers change), or onto another monitor row to move the whole desktop; right-click a tile
-for a move menu; click a card to switch; "+" creates a desktop, the trash icon deletes one (its windows
-join the desktop next to it); Esc or clicking elsewhere closes.
-
-Everything is drawn in one window (own layout, hit-testing and scrolling). Visible windows get a live
-DWM preview drawn over their tile; windows on inactive desktops show the snapshot taken when they
-were hidden; otherwise the window's icon.
-"""
+# Overview (Mission Control-like, Ctrl+Alt+Up): every monitor and desktop shown as cards, each with a
+# grid of window preview tiles. Click a tile to go to that window; drag it onto another desktop card
+# to move it; drag a card title onto another card of the same monitor to swap the two desktops (their
+# numbers change), or onto another monitor row to move the whole desktop; right-click a tile
+# for a move menu; click a card to switch; "+" creates a desktop, the trash icon deletes one (its windows
+# join the desktop next to it); Esc or clicking elsewhere closes.
+#
+# Everything is drawn in one window (own layout, hit-testing and scrolling). Visible windows get a live
+# DWM preview drawn over their tile; windows on inactive desktops show the snapshot taken when they
+# were hidden; otherwise the window's icon.
 from __future__ import annotations
 
 import ctypes
@@ -47,7 +46,7 @@ def _a(c) -> int:
 
 
 def fit(src_w: int, src_h: int, box) -> tuple[int, int, int, int]:
-    """Largest rectangle (x, y, w, h) with the source's aspect ratio, centered inside box (x, y, w, h)."""
+    # Largest rectangle (x, y, w, h) with the source's aspect ratio, centered inside box (x, y, w, h).
     bx, by, bw, bh = box
     if src_w <= 0 or src_h <= 0:
         return box
@@ -57,7 +56,7 @@ def fit(src_w: int, src_h: int, box) -> tuple[int, int, int, int]:
 
 
 def intersect(a, b):
-    """Intersection of two (l, t, r, b) rectangles, or None."""
+    # Intersection of two (l, t, r, b) rectangles, or None.
     l, t, r, bt = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
     return (l, t, r, bt) if r > l and bt > t else None
 
@@ -176,7 +175,7 @@ class _Tooltips:
             _SendMessageL(self.hwnd, TTM_SETDELAYTIME, TTDT_INITIAL, 400)
 
     def set(self, tools: list[tuple[tuple, str]]) -> None:
-        """Replaces all tools: [(client rect l, t, r, b), text]."""
+        # Replaces all tools: [(client rect l, t, r, b), text].
         if not self.hwnd:
             return
         for i in range(self._count):
@@ -281,7 +280,7 @@ class Overview(G.Window):
     # ------------------------------------------------------------ helpers
 
     def s(self, v: float) -> int:
-        """Scales a 96-DPI length to this window's DPI."""
+        # Scales a 96-DPI length to this window's DPI.
         return int(round(v * self._dpi / 96.0))
 
     def font(self, pt: float, bold: bool = False, italic: bool = False) -> int:
@@ -293,14 +292,14 @@ class Overview(G.Window):
             self.destroy()
 
     def _icon(self, h: int) -> int:
-        """Window icons, fetched once per overview session (fetching can wait up to 120 ms)."""
+        # Window icons, fetched once per overview session (fetching can wait up to 120 ms).
         if h not in self._icons:
             self._icons[h] = N.get_window_small_icon(h)
         return self._icons[h]
 
     def act(self, change) -> None:
-        """Runs a change made from inside the overview, then shows the new layout. A change can briefly
-        take activation away (a switch focuses another window); that must not close the overview."""
+        # Runs a change made from inside the overview, then shows the new layout. A change can briefly
+        # take activation away (a switch focuses another window); that must not close the overview.
         self._acting = True
         try:
             change()
@@ -505,7 +504,7 @@ class Overview(G.Window):
         self.invalidate()
 
     def _sync_thumbs(self) -> None:
-        """Positions every live preview over its tile, clipped to the window."""
+        # Positions every live preview over its tile, clipped to the window.
         _, _, cw, ch = G.client_rect(self.hwnd)
         viewport = (0, 0, cw, ch)
         for c in self.cards:
@@ -550,8 +549,8 @@ class Overview(G.Window):
     # ------------------------------------------------------------ hit testing
 
     def hit(self, x: int, y: int):
-        """What is at a client point: ("trash", card), ("header", card), ("tile", tile, card),
-        ("more", more), ("card", card), ("add", add) or None."""
+        # What is at a client point: ("trash", card), ("header", card), ("tile", tile, card),
+        # ("more", more), ("card", card), ("add", add) or None.
         y += self._scroll
         for c in self.cards:
             if not _inside(x, y, c.rect):
@@ -801,7 +800,7 @@ class Overview(G.Window):
             self.act(lambda: self._mgr.delete_desktop(c.mon.device, c.desk.local_index))
 
     def _show_window_menu(self, tile: Tile) -> None:
-        """Right-click on a window: move it to any desktop on any monitor."""
+        # Right-click on a window: move it to any desktop on any monitor.
         menu = G.CreatePopupMenu()
         targets = {}
         cmd = 1
@@ -915,7 +914,7 @@ class Overview(G.Window):
                         G.DT_CENTER | G.DT_VCENTER | G.DT_SINGLELINE)
 
     def _paint_trash(self, dc: int, r, sc: int, hover: bool) -> None:
-        """A trash can drawn with shapes (no icon font needed): lid, handle, body with two ribs."""
+        # A trash can drawn with shapes (no icon font needed): lid, handle, body with two ribs.
         s = self.s
         x, y, w, h = r
         y -= sc

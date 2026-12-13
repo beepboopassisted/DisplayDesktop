@@ -1,5 +1,5 @@
-"""The ? after Machine-code Scan (placed right after the checkbox's text, in the Advanced box, explains without
-changing anything) and the sync timer's pace (every second; faster only while windows are settling)."""
+# The ? after Machine-code Scan (placed right after the checkbox's text, in the Advanced box, explains without
+# changing anything) and the sync timer's pace (every second; faster only while windows are settling).
 from __future__ import annotations
 
 import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)

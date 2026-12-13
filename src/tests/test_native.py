@@ -1,5 +1,5 @@
-"""native.py's fast window queries (kept-GIL DLL objects, c_void_p handles, a builtin EnumWindows
-callback) give the same answers as plain WinDLL calls (a hidden window of the test; nothing shown)."""
+# native.py's fast window queries (kept-GIL DLL objects, c_void_p handles, a builtin EnumWindows
+# callback) give the same answers as plain WinDLL calls (a hidden window of the test; nothing shown).
 from __future__ import annotations
 
 import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
@@ -169,7 +169,7 @@ else:
 
 
 class Preload(unittest.TestCase):
-    """native.preload: the slide's GPU DLLs load on a thread while the app imports its UI."""
+    # native.preload: the slide's GPU DLLs load on a thread while the app imports its UI.
 
     def child(self, mode: str) -> str:
         import subprocess

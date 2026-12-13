@@ -1,8 +1,7 @@
-"""Recovery's report: what is wrong, for the one dialog every error, crash and unreadable file
-leads to (restore_window.RecoveryWindow). Every data file of the settings folder is listed with its
-state in words, so the user can decide: Restore Hidden Windows, Recreate Files (the files that can't
-be read at all), Quit, or Continue. Also opened on request (`run recovery`, `--recovery`).
-"""
+# Recovery's report: what is wrong, for the one dialog every error, crash and unreadable file
+# leads to (restore_window.RecoveryWindow). Every data file of the settings folder is listed with its
+# state in words, so the user can decide: Restore Hidden Windows, Recreate Files (the files that can't
+# be read at all), Quit, or Continue. Also opened on request (`run recovery`, `--recovery`).
 from __future__ import annotations
 
 import json
@@ -21,7 +20,7 @@ Report = namedtuple("Report", "summary rows unreadable locked problem")  # probl
 
 
 def describe(exc: BaseException) -> tuple[str, str]:
-    """(state in words, kind) of a read that failed (paths.read_json's errors)."""
+    # (state in words, kind) of a read that failed (paths.read_json's errors).
     if isinstance(exc, FileNotFoundError):
         return L.t("recovery.missing"), "missing"
     if isinstance(exc, crypto.Locked):
@@ -43,7 +42,7 @@ def describe(exc: BaseException) -> tuple[str, str]:
 
 
 def check(path: str) -> tuple[str, str]:
-    """(state in words, kind) of one data file, read the way the app reads it (no question asked)."""
+    # (state in words, kind) of one data file, read the way the app reads it (no question asked).
     if paths.known_offline(os.path.dirname(path)) or paths.paused_as_gone(os.path.dirname(path)):
         return L.t("recovery.offline"), "held"  # (never a wait on the network timeout)
     try:
@@ -55,10 +54,10 @@ def check(path: str) -> tuple[str, str]:
 
 def build(folder: str, problem: str = "", skip=(), journals: dict | None = None,
           others: tuple[str, ...] = ()) -> Report:
-    """The report for `folder` (the settings folder in use): `problem` (the folder problem the tray
-    reports, in words, or ""), `skip` (normcased paths never asked about
-    again: shown, never counted as Recreate's), `journals` ({path: why} of crash records that could
-    not be read), `others` (folders whose unreadable files are listed too: the default folder)."""
+    # The report for `folder` (the settings folder in use): `problem` (the folder problem the tray
+    # reports, in words, or ""), `skip` (normcased paths never asked about
+    # again: shown, never counted as Recreate's), `journals` ({path: why} of crash records that could
+    # not be read), `others` (folders whose unreadable files are listed too: the default folder).
     rows: list[Row] = []
     for name in paths.DATA_FILES:
         p = os.path.join(folder, name)

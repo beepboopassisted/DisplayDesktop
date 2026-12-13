@@ -1,6 +1,6 @@
-"""Hidden windows: the last session's journal (start times, a damaged file), Restore Hidden Windows
-(hidden_windows / restore_windows), and windows that must never show on the way (Load onto a hidden
-desktop, an unplugged display, floating windows moved with their window). Simulated Windows only."""
+# Hidden windows: the last session's journal (start times, a damaged file), Restore Hidden Windows
+# (hidden_windows / restore_windows), and windows that must never show on the way (Load onto a hidden
+# desktop, an unplugged display, floating windows moved with their window). Simulated Windows only.
 from __future__ import annotations
 
 import json
@@ -334,7 +334,7 @@ class Journal(Base):
 
 
 class RestoreByHand(Base):
-    """Settings > Restore Hidden Windows: the user picks among the hidden windows."""
+    # Settings > Restore Hidden Windows: the user picks among the hidden windows.
 
     def test_the_list_has_hidden_windows_but_not_our_desktops_or_untitled_ones(self):
         lost = self.win.add("Lost editor", visible=False)        # e.g. hidden by a run that crashed
@@ -586,8 +586,8 @@ class NeverShownOnTheWay(Base):
 
 
 class PlacedWhileHidden(Base):
-    """Fourth review: a window placed while hidden gets its saved state, on the monitor it was placed
-    on, when it is shown, and a state kept for later never outlives the reason for it."""
+    # Fourth review: a window placed while hidden gets its saved state, on the monitor it was placed
+    # on, when it is shown, and a state kept for later never outlives the reason for it.
 
     def saved_layout(self, desktop, display, show_cmd, rect):
         with open(self.layout_file, "w", encoding="utf-8") as fh:
@@ -656,7 +656,7 @@ class PlacedWhileHidden(Base):
 
 class FifthReview(Base):
     def placed_hidden(self):
-        """A window placed (by Load) on a desktop that is not shown, with a saved state for later."""
+        # A window placed (by Load) on a desktop that is not shown, with a saved state for later.
         a = self.win.add("A", 0, rect=(100, 100, 900, 700))
         m = self.manager()
         m.sync()
@@ -864,7 +864,7 @@ class ClearOnlyTheAttachedDisplays(Base):
 
 
 class UnreadableAtStart(Base):
-    """A data file there but not readable for a moment (held at sign-in) is never written over."""
+    # A data file there but not readable for a moment (held at sign-in) is never written over.
 
     def setUp(self):
         super().setUp()
@@ -1559,7 +1559,7 @@ class SeventhReview(Base):
 
 
 class mock_no_switch:
-    """Load without switching to the saved shown desktop (so a window stays on a hidden one)."""
+    # Load without switching to the saved shown desktop (so a window stays on a hidden one).
 
     def __init__(self, m):
         self.m = m

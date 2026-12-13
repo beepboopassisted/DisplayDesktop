@@ -1,22 +1,21 @@
-"""Start menu shortcut "DisplayDesktop". The "Add To Start Menu" setting (Settings dialog, off by
-default) decides: while it is on, every launch adds the shortcut if missing and rewrites it if
-outdated (`ensure`); turning it off deletes the shortcut (`set_enabled`).
-
-The shortcut targets the running Python's pythonw.exe (as the startup entry; every launch rewrites an
-outdated one), or the Python launcher (pyw.exe -3) when this Python has none; it runs
-DisplayDesktop.pyw. It must not target the .pyw file itself: the Start menu treats a shortcut
-to a document differently from an app shortcut and may not show it. Its icon is src/app.ico.
-
-Written like an installer does: through the shell's ShellLink COM object (ctypes, no packages), with
-a fixed AppUserModelID, and the shell is told about the change (SHChangeNotify). Without the ID the
-Start menu generates a new one for every new shortcut and keeps the old entry cached.
-Nothing is hard-coded: the Start menu folder comes from Windows, the rest from this file's location.
-A copy in test mode (DISPLAYDESKTOP_DATA set) never creates or deletes it.
-
-The same functions write the Startup-folder shortcut of Start With Windows (startup.py passes its own
-`lnk` path and target). settings is imported where it is used: a command reads the Startup
-shortcut and must not load paths.
-"""
+# Start menu shortcut "DisplayDesktop". The "Add To Start Menu" setting (Settings dialog, off by
+# default) decides: while it is on, every launch adds the shortcut if missing and rewrites it if
+# outdated (`ensure`); turning it off deletes the shortcut (`set_enabled`).
+#
+# The shortcut targets the running Python's pythonw.exe (as the startup entry; every launch rewrites an
+# outdated one), or the Python launcher (pyw.exe -3) when this Python has none; it runs
+# DisplayDesktop.pyw. It must not target the .pyw file itself: the Start menu treats a shortcut
+# to a document differently from an app shortcut and may not show it. Its icon is src/app.ico.
+#
+# Written like an installer does: through the shell's ShellLink COM object (ctypes, no packages), with
+# a fixed AppUserModelID, and the shell is told about the change (SHChangeNotify). Without the ID the
+# Start menu generates a new one for every new shortcut and keeps the old entry cached.
+# Nothing is hard-coded: the Start menu folder comes from Windows, the rest from this file's location.
+# A copy in test mode (DISPLAYDESKTOP_DATA set) never creates or deletes it.
+#
+# The same functions write the Startup-folder shortcut of Start With Windows (startup.py passes its own
+# `lnk` path and target). settings is imported where it is used: a command reads the Startup
+# shortcut and must not load paths.
 from __future__ import annotations
 
 import ctypes
@@ -96,7 +95,7 @@ _PS_GET_VALUE, _PS_SET_VALUE, _PS_COMMIT = 5, 6, 7
 
 
 def _call(obj: c_void_p, slot: int, *args: tuple) -> None:
-    """Calls COM method `slot` of `obj`; args are (ctype, value) pairs. Raises OSError on failure."""
+    # Calls COM method `slot` of `obj`; args are (ctype, value) pairs. Raises OSError on failure.
     vtbl = ctypes.cast(obj, POINTER(POINTER(c_void_p)))[0]
     fn = WINFUNCTYPE(c_long, c_void_p, *(t for t, _ in args))(vtbl[slot])
     hr = fn(obj, *(v for _, v in args))
@@ -180,7 +179,7 @@ def app_name(app_id: str) -> str:
 
 
 class _Com:
-    """COM for the current thread for the duration of a with-block."""
+    # COM for the current thread for the duration of a with-block.
 
     def __enter__(self):
         hr = _CoInitializeEx(None, COINIT_APARTMENTTHREADED)
@@ -204,7 +203,7 @@ def _shell_link() -> c_void_p:
 
 
 def write_link(lnk: str, exe: str, args: str, work_dir: str, icon: str, desc: str, app_id: str) -> None:
-    """Writes the .lnk file at `lnk` (overwrites). Raises OSError on failure."""
+    # Writes the .lnk file at `lnk` (overwrites). Raises OSError on failure.
     w = ctypes.c_wchar_p
     with _Com():
         link = _shell_link()
@@ -230,8 +229,8 @@ def write_link(lnk: str, exe: str, args: str, work_dir: str, icon: str, desc: st
 
 
 def read_link(lnk: str) -> dict[str, str]:
-    """What the .lnk file at `lnk` holds: exe, args, work_dir, icon (environment variables
-    expanded) and app_id ("" if not set). Raises OSError if it can't be read."""
+    # What the .lnk file at `lnk` holds: exe, args, work_dir, icon (environment variables
+    # expanded) and app_id ("" if not set). Raises OSError if it can't be read.
     with _Com():
         link = _shell_link()
         store = persist = c_void_p()
@@ -272,8 +271,8 @@ def read_link(lnk: str) -> dict[str, str]:
 
 
 def folder(csidl: int) -> str:
-    """A shell folder of the current user (wherever it is redirected to): CSIDL_PROGRAMS (Start menu
-    "Programs"), CSIDL_STARTUP. OSError if Windows has none."""
+    # A shell folder of the current user (wherever it is redirected to): CSIDL_PROGRAMS (Start menu
+    # "Programs"), CSIDL_STARTUP. OSError if Windows has none.
     buf = ctypes.create_unicode_buffer(520)
     if _SHGetFolderPathW(0, csidl, 0, 0, buf) != 0 or not buf.value:
         raise OSError("shell folder not found")
@@ -281,7 +280,7 @@ def folder(csidl: int) -> str:
 
 
 def programs_dir() -> str:
-    """The current user's Start menu "Programs" folder."""
+    # The current user's Start menu "Programs" folder.
     return folder(CSIDL_PROGRAMS)
 
 
@@ -290,7 +289,7 @@ def path() -> str:
 
 
 def exists(lnk: str | None = None) -> bool:
-    """The shortcut `lnk` (None: the Start menu one) is there."""
+    # The shortcut `lnk` (None: the Start menu one) is there.
     try:
         return os.path.isfile(path() if lnk is None else lnk)
     except OSError:
@@ -298,10 +297,10 @@ def exists(lnk: str | None = None) -> bool:
 
 
 def target() -> tuple[str, str]:
-    """(target executable, arguments) of the shortcut, full paths: the running Python's pythonw.exe
-    (the Python it runs on, as the startup entry; every launch rewrites an outdated shortcut), else
-    the Python launcher pyw.exe with `-3` when it is on PATH (never the current folder). Neither (a
-    console python.exe would open a console window at every launch): OSError, no shortcut written."""
+    # (target executable, arguments) of the shortcut, full paths: the running Python's pythonw.exe
+    # (the Python it runs on, as the startup entry; every launch rewrites an outdated shortcut), else
+    # the Python launcher pyw.exe with `-3` when it is on PATH (never the current folder). Neither (a
+    # console python.exe would open a console window at every launch): OSError, no shortcut written.
     here = os.path.dirname(os.path.abspath(sys.executable))
     exe = os.path.join(here, "pythonw.exe")
     if os.path.isfile(exe):
@@ -315,21 +314,21 @@ def target() -> tuple[str, str]:
 
 
 def _launcher() -> str | None:
-    """pyw.exe (that name, whatever PATHEXT says) in a PATH folder with a drive or UNC root (never the
-    current one nor a drive-relative one), full path (written as is: which PATH finds it does not matter)."""
+    # pyw.exe (that name, whatever PATHEXT says) in a PATH folder with a drive or UNC root (never the
+    # current one nor a drive-relative one), full path (written as is: which PATH finds it does not matter).
     p = startup.on_path("pyw.exe")
     return os.path.abspath(p) if p else None
 
 
 def _notify(event: int, lnk: str) -> None:
-    """Tells the shell (and so the Start menu) that the shortcut changed, as installers do."""
+    # Tells the shell (and so the Start menu) that the shortcut changed, as installers do.
     _SHChangeNotify(event, SHCNF_PATHW | SHCNF_FLUSH, lnk, None)
     _SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW | SHCNF_FLUSH, os.path.dirname(lnk), None)
 
 
 def create(want: tuple[str, str] | None = None, lnk: str | None = None) -> bool:
-    """Writes the shortcut `lnk` (None: the Start menu one). `want`: (target, arguments), target()
-    when None (it may search PATH)."""
+    # Writes the shortcut `lnk` (None: the Start menu one). `want`: (target, arguments), target()
+    # when None (it may search PATH).
     if not startup.can_manage():
         return False
     try:
@@ -348,9 +347,9 @@ def _same_path(a: str, b: str) -> bool:
 
 
 def is_current(want: tuple[str, str] | None = None, lnk: str | None = None) -> bool:
-    """True if the shortcut `lnk` (None: the Start menu one) exists and opens this copy the way
-    create() would write it (target, arguments, folder, icon, AppUserModelID; paths in any letter
-    case). An unreadable one counts as outdated. `want`: as for create()."""
+    # True if the shortcut `lnk` (None: the Start menu one) exists and opens this copy the way
+    # create() would write it (target, arguments, folder, icon, AppUserModelID; paths in any letter
+    # case). An unreadable one counts as outdated. `want`: as for create().
     try:
         got = read_link(path() if lnk is None else lnk)
         exe, args = target() if want is None else want
@@ -362,7 +361,7 @@ def is_current(want: tuple[str, str] | None = None, lnk: str | None = None) -> b
 
 
 def remove(lnk: str | None = None) -> bool:
-    """Deletes the shortcut `lnk` (None: the Start menu one). Returns True if none is left."""
+    # Deletes the shortcut `lnk` (None: the Start menu one). Returns True if none is left.
     if not startup.can_manage():
         return not exists(lnk)
     try:
@@ -377,8 +376,8 @@ def remove(lnk: str | None = None) -> bool:
 
 
 def set_enabled(enabled: bool) -> bool:
-    """The "Add To Start Menu" setting: remembers the choice, then adds (or rewrites) or removes
-    the shortcut. Returns whether a shortcut exists now. Never raises."""
+    # The "Add To Start Menu" setting: remembers the choice, then adds (or rewrites) or removes
+    # the shortcut. Returns whether a shortcut exists now. Never raises.
     from . import settings
     if not startup.can_manage():
         return exists()
@@ -399,9 +398,9 @@ def set_enabled(enabled: bool) -> bool:
 
 
 def ensure() -> str:
-    """At launch, if "Add To Start Menu" is on: adds the shortcut if it is missing, rewrites it if
-    it is outdated (folder moved, other Python). Never raises. Returns "added", "updated" or ""
-    (nothing done, setting off, or it failed)."""
+    # At launch, if "Add To Start Menu" is on: adds the shortcut if it is missing, rewrites it if
+    # it is outdated (folder moved, other Python). Never raises. Returns "added", "updated" or ""
+    # (nothing done, setting off, or it failed).
     try:
         from . import settings
         if not startup.can_manage() or not settings.get("StartMenu"):

@@ -1,9 +1,8 @@
-"""Minimal Win32 GUI layer: window classes, message loop, timers, double-buffered painting,
-GDI text and antialiased GDI+ shapes. Pure ctypes.
-
-Every window procedure runs inside a guard: an exception in a callback calls the fatal handler
-(which restores hidden windows) instead of being printed and ignored by ctypes.
-"""
+# Minimal Win32 GUI layer: window classes, message loop, timers, double-buffered painting,
+# GDI text and antialiased GDI+ shapes. Pure ctypes.
+#
+# Every window procedure runs inside a guard: an exception in a callback calls the fatal handler
+# (which restores hidden windows) instead of being printed and ignored by ctypes.
 from __future__ import annotations
 
 import ctypes
@@ -214,12 +213,12 @@ CreateRectRgn = _f(gdi32, "CreateRectRgn", H, c_int, c_int, c_int, c_int)
 
 
 def rgb(r: int, g: int, b: int) -> int:
-    """COLORREF for GDI."""
+    # COLORREF for GDI.
     return r | (g << 8) | (b << 16)
 
 
 def argb(r: int, g: int, b: int) -> int:
-    """Opaque ARGB for GDI+."""
+    # Opaque ARGB for GDI+.
     return (255 << 24) | (r << 16) | (g << 8) | b
 
 
@@ -272,8 +271,8 @@ def screen_to_client(hwnd: int, x: int, y: int) -> tuple[int, int]:
 
 
 def create_dib(w: int, h: int, bpp: int = 32) -> tuple[int, int]:
-    """Top-down DIB section: (HBITMAP, pointer to the pixels: BGRA, or BGR rows padded to 4 bytes
-    with bpp=24)."""
+    # Top-down DIB section: (HBITMAP, pointer to the pixels: BGRA, or BGR rows padded to 4 bytes
+    # with bpp=24).
     bi = BITMAPINFO()
     bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER)
     bi.bmiHeader.biWidth = w
@@ -291,7 +290,7 @@ _fonts: dict[tuple, int] = {}
 
 
 def font(pt: float, dpi: int, bold: bool = False, italic: bool = False) -> int:
-    """Cached GDI font (lives for the whole process; there are only a handful)."""
+    # Cached GDI font (lives for the whole process; there are only a handful).
     key = (pt, dpi, bold, italic)
     if key not in _fonts:
         height = -int(round(pt * dpi / 72.0))
@@ -367,7 +366,7 @@ def gdiplus_startup() -> None:
 
 
 class Shapes:
-    """Antialiased shapes on an HDC (GDI+). Use as a context manager; draw GDI text after it closes."""
+    # Antialiased shapes on an HDC (GDI+). Use as a context manager; draw GDI text after it closes.
 
     def __init__(self, hdc: int):
         gdiplus_startup()
@@ -451,8 +450,8 @@ def report_fatal(exc: BaseException) -> None:
 
 
 class Window:
-    """Base for a Win32 window driven from Python. Subclasses override on_message, returning an
-    int to handle a message or None for the default processing."""
+    # Base for a Win32 window driven from Python. Subclasses override on_message, returning an
+    # int to handle a message or None for the default processing.
 
     _registry: dict[int, "Window"] = {}
     _creating: "Window | None" = None
@@ -511,7 +510,8 @@ class Window:
         return None
 
     def on_destroyed(self) -> None:
-        """WM_NCDESTROY: the handle is gone."""
+        # WM_NCDESTROY: the handle is gone.
+        pass
 
 
 def _dispatch(hwnd: int, msg: int, wp: int, lp: int) -> int:
@@ -547,7 +547,7 @@ _WNDPROC = WNDPROC(_dispatch)  # module-level: must outlive every window
 
 
 class BufferedPaint:
-    """WM_PAINT into an off-screen bitmap, then one blit (no flicker)."""
+    # WM_PAINT into an off-screen bitmap, then one blit (no flicker).
 
     def __init__(self, hwnd: int):
         self.hwnd = hwnd
@@ -574,7 +574,7 @@ IsDialogMessageW = _f(user32, "IsDialogMessageW", BOOL, H, POINTER(MSG))
 
 
 def run_until(done) -> None:
-    """A message loop that returns once `done()` is true (a modal dialog before the app's own loop)."""
+    # A message loop that returns once `done()` is true (a modal dialog before the app's own loop).
     msg = MSG()
     pm = byref(msg)
     while not done():

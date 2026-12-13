@@ -1,4 +1,4 @@
-"""Core logic tests against a simulated Windows (src/tests/fakes.py). No real window is touched."""
+# Core logic tests against a simulated Windows (src/tests/fakes.py). No real window is touched.
 from __future__ import annotations
 
 import json
@@ -57,7 +57,7 @@ class Base(unittest.TestCase):
         return m
 
     def new_desktop(self, m):
-        """What the overview's "+" does on the monitor under the cursor: add a desktop, go there."""
+        # What the overview's "+" does on the monitor under the cursor: add a desktop, go there.
         m.create_desktop_and_switch(self.win.cursor_device)
 
     @property
@@ -112,8 +112,8 @@ class Adoption(Base):
         self.assertEqual(m.desktops_of(D2), [[a]])
 
     def test_a_window_in_view_on_the_same_monitor_gets_no_eligibility_reads(self):
-        """Hot path: a window already on its monitor's current desktop is only asked for its monitor;
-        an unmanaged one and one that changed monitors are read for eligibility."""
+        # Hot path: a window already on its monitor's current desktop is only asked for its monitor;
+        # an unmanaged one and one that changed monitors are read for eligibility.
         w = self.win
         a = w.add("A", 0)
         b = w.add("B", 1)
@@ -138,7 +138,7 @@ class Adoption(Base):
         self.assertEqual(m.desktops_of(D2), [[b, a]])
 
     def test_the_adoption_loop_indexes_the_desktops_once_per_sync(self):
-        """Hot path: each monitor's current desktop is looked up once per sync, not per window in view."""
+        # Hot path: each monitor's current desktop is looked up once per sync, not per window in view.
         class Counting(list):
             gets = 0
 
@@ -432,8 +432,8 @@ class Safety(Base):
 
 
 class DisplayDisconnected(Base):
-    """A display is unplugged: every window that was on it (shown or on a hidden desktop) ends up
-    visible on the main display, and goes back when the display is plugged in again."""
+    # A display is unplugged: every window that was on it (shown or on a hidden desktop) ends up
+    # visible on the main display, and goes back when the display is plugged in again.
 
     def on_main_display(self, h):
         l, t, r, b = self.win.windows[h].rect
@@ -658,7 +658,7 @@ class Moving(Base):
         self.assertEqual(m.current_of(D1), 0)
 
     def three(self):
-        """D1: [a], [b], [c], showing desktop 1."""
+        # D1: [a], [b], [c], showing desktop 1.
         a, b, c = self.win.add("A"), self.win.add("B"), self.win.add("C")
         m = self.manager()
         m.sync()
@@ -1010,9 +1010,9 @@ class SavedLayout(Base):
 
 
 class SameNameWindows(Base):
-    """Several windows with the same program, class and title (three windows of a second browser),
-    and windows of one program whose titles change (two browser windows): each is saved and comes
-    back on its own, by count (the first to open takes the first one's place)."""
+    # Several windows with the same program, class and title (three windows of a second browser),
+    # and windows of one program whose titles change (two browser windows): each is saved and comes
+    # back on its own, by count (the first to open takes the first one's place).
     TWIN = dict(exe=r"C:\Program Files\Other Browser\browser2.exe", cls="BrowserWindowClass2")
     WEB_BROWSER = dict(exe=r"C:\Program Files\Web Browser\browser.exe", cls="BrowserWindowClass")
     STORE = dict(exe=r"C:\Windows\System32\ApplicationFrameHost.exe", cls="ApplicationFrameWindow")
@@ -1032,7 +1032,7 @@ class SameNameWindows(Base):
         return None
 
     def restart_after_reboot(self, m):
-        """Every exit restores the windows; after a reboot all of them open again with new HWNDs."""
+        # Every exit restores the windows; after a reboot all of them open again with new HWNDs.
         m.restore_all()
         self.win.reboot()
         return self.manager()  # within the startup grace time
@@ -1116,8 +1116,8 @@ class SameNameWindows(Base):
 
 
 class LastKnownPlaces(Base):
-    """display.desktop.places.json: where every open window is, recorded automatically and used only at startup
-    (after a crash, a restart of DisplayDesktop or of the computer). Separate from Save/Load."""
+    # display.desktop.places.json: where every open window is, recorded automatically and used only at startup
+    # (after a crash, a restart of DisplayDesktop or of the computer). Separate from Save/Load.
 
     @property
     def places_file(self):
@@ -1135,7 +1135,7 @@ class LastKnownPlaces(Base):
         return None
 
     def arrange(self):
-        """a on desktop 1, b on desktop 2 of monitor 1, c on desktop 2 of monitor 2. Nothing saved."""
+        # a on desktop 1, b on desktop 2 of monitor 1, c on desktop 2 of monitor 2. Nothing saved.
         a = self.win.add("Alpha", 0, exe=r"C:\Apps\alpha.exe", rect=(10, 20, 610, 520))
         b = self.win.add("Beta", 0, exe=r"C:\Apps\beta.exe", rect=(100, 120, 900, 720))
         c = self.win.add("Gamma", 1, exe=r"C:\Apps\gamma.exe", rect=(2000, 100, 2800, 700))
@@ -1150,7 +1150,7 @@ class LastKnownPlaces(Base):
         return m, a, b, c
 
     def reopen(self):
-        """After a reboot: the same windows open again, with new HWNDs, wherever Windows puts them."""
+        # After a reboot: the same windows open again, with new HWNDs, wherever Windows puts them.
         a = self.win.add("Alpha", 0, exe=r"C:\Apps\alpha.exe", rect=(300, 300, 700, 700))
         b = self.win.add("Beta", 0, exe=r"C:\Apps\beta.exe", rect=(300, 300, 700, 700))
         c = self.win.add("Gamma", 1, exe=r"C:\Apps\gamma.exe", rect=(2300, 300, 2700, 700))
@@ -1183,8 +1183,8 @@ class LastKnownPlaces(Base):
         self.assertEqual([self.where(m2, h) for h in (a, b, c)], [(D1, 0), (D1, 1), (D2, 1)])
 
     def quit(self, m):
-        """What every exit does (tray Exit, run stop, Windows shutting down, an error): one last
-        snapshot, then every hidden window is shown (DisplayDesktop's desktops are gone)."""
+        # What every exit does (tray Exit, run stop, Windows shutting down, an error): one last
+        # snapshot, then every hidden window is shown (DisplayDesktop's desktops are gone).
         m.snapshot()
         m.restore_all()
 
@@ -1421,9 +1421,9 @@ class LastKnownPlaces(Base):
 
 
 class BrowsersByCount(Base):
-    """Several windows of one browser after a reboot: new handles, other pages, all reopened at one
-    spot. Matched by count, never by title: the browser's first window to open takes the place of
-    the one first seen last time, the second the second's; one with no place left stays put."""
+    # Several windows of one browser after a reboot: new handles, other pages, all reopened at one
+    # spot. Matched by count, never by title: the browser's first window to open takes the place of
+    # the one first seen last time, the second the second's; one with no place left stays put.
     WEB_BROWSER = dict(exe=r"C:\Program Files\Web Browser\browser.exe", cls="BrowserWindowClass")
 
     def where(self, m, h):
@@ -1434,7 +1434,7 @@ class BrowsersByCount(Base):
         return None
 
     def arrange_and_reboot(self, before):
-        """before: {title: (monitor index, desktop)}. Returns a manager right after the reboot."""
+        # before: {title: (monitor index, desktop)}. Returns a manager right after the reboot.
         m = self.manager()
         made = {t: self.win.add(t, mon, rect=((100, 100, 1500, 1000) if mon == 0 else (2000, 100, 3400, 1000)),
                                 **self.WEB_BROWSER) for t, (mon, _) in before.items()}
@@ -1495,10 +1495,10 @@ class BrowsersByCount(Base):
 
 
 class MatchByCount(Base):
-    """Windows are matched by program and class, by count, never by title: the program's i-th window
-    (in the order DisplayDesktop first saw them, layout.order_of) takes its i-th free place (by the
-    places' Order); one with no place left stays where Windows opened it. Store apps (one program
-    for all of them) are counted per title."""
+    # Windows are matched by program and class, by count, never by title: the program's i-th window
+    # (in the order DisplayDesktop first saw them, layout.order_of) takes its i-th free place (by the
+    # places' Order); one with no place left stays where Windows opened it. Store apps (one program
+    # for all of them) are counted per title.
     ED = dict(exe=r"C:\Apps\editor.exe", cls="EditorWnd")
     STORE = dict(exe=r"C:\Windows\System32\ApplicationFrameHost.exe", cls="ApplicationFrameWindow")
     P1, P2 = (100, 100, 900, 700), (2000, 200, 2800, 800)  # the places: display 1 desktop 2, display 2 desktop 1
@@ -1511,8 +1511,8 @@ class MatchByCount(Base):
         return None
 
     def two_places_then_reboot(self, titles=("Report - Editor", "Notes - Editor"), **kind):
-        """The program's first window on display 1 desktop 2 (P1), its second on display 2 desktop 1
-        (P2); then the computer restarts. Returns the manager started after it."""
+        # The program's first window on display 1 desktop 2 (P1), its second on display 2 desktop 1
+        # (P2); then the computer restarts. Returns the manager started after it.
         kind = kind or self.ED
         first = self.win.add(titles[0], 0, rect=self.P1, **kind)
         second = self.win.add(titles[1], 1, rect=self.P2, **kind)
@@ -1527,7 +1527,7 @@ class MatchByCount(Base):
 
     @staticmethod
     def new_process():
-        """DisplayDesktop alone starts again (same boot): its spawn numbers are gone with its process."""
+        # DisplayDesktop alone starts again (same boot): its spawn numbers are gone with its process.
         from src import layout
         layout._order.clear()
         layout._next_order[0] = 1
@@ -1720,10 +1720,10 @@ class MatchByCount(Base):
 
 
 class ThreeOfAKind(Base):
-    """Three windows of the same app (the code takes any number), moved around a lot, then brought
-    back after a crash and after a reboot. The same window (same boot: handle and process) gets its
-    own record; any other by count, never by title: the first to open takes the place of the one
-    first seen last time, and so on. So the tiles come back as tiles, never stacked on one spot."""
+    # Three windows of the same app (the code takes any number), moved around a lot, then brought
+    # back after a crash and after a reboot. The same window (same boot: handle and process) gets its
+    # own record; any other by count, never by title: the first to open takes the place of the one
+    # first seen last time, and so on. So the tiles come back as tiles, never stacked on one spot.
     NOTEPAD = dict(exe=r"C:\Windows\System32\notepad.exe", cls="Notepad")
     STACKED = (400, 300, 1000, 800)  # where Windows opens all of them after a reboot
 
@@ -1758,7 +1758,7 @@ class ThreeOfAKind(Base):
         m.sync()
 
     def move(self, m, h, rect=None, dev=None, desk=None, show_cmd=None):
-        """The user moves a window: to another desktop/display, and/or drags or resizes it."""
+        # The user moves a window: to another desktop/display, and/or drags or resizes it.
         if dev is not None:
             m.move_window_to_desktop(h, dev, desk)
         if rect is not None:
@@ -1774,8 +1774,8 @@ class ThreeOfAKind(Base):
             m.switch_to(dev, 0)
 
     def shuffle_around(self, wins):
-        """Three rounds of rearranging (by the DisplayDesktop running now: self.m); after each one
-        the record must match what is on screen."""
+        # Three rounds of rearranging (by the DisplayDesktop running now: self.m); after each one
+        # the record must match what is on screen.
         a, b, c = wins
         rounds = [
             # tiled side by side on display 1, the third on display 2
@@ -1877,9 +1877,9 @@ class ThreeOfAKind(Base):
 
 
 class LoadBrowserWindows(Base):
-    """Two windows of one browser (one process), each with its own page, saved. One is closed and
-    opened again on another desktop or display; Load puts it back, and each display shows the
-    desktop it showed when saved, so the window is in view again."""
+    # Two windows of one browser (one process), each with its own page, saved. One is closed and
+    # opened again on another desktop or display; Load puts it back, and each display shows the
+    # desktop it showed when saved, so the window is in view again.
     BROWSER = dict(exe=r"C:\Apps\browser\browser.exe", cls="BrowserWindowClass", pid=4242)
 
     def where(self, m, h):
@@ -1926,8 +1926,8 @@ class LoadBrowserWindows(Base):
 
 
 class LastShownDesktop(Base):
-    """display.desktop.showing.json: the desktop each monitor showed last, remembered on every switch and shown again
-    at startup. Separate from what "Save" stores; "Load" never changes it."""
+    # display.desktop.showing.json: the desktop each monitor showed last, remembered on every switch and shown again
+    # at startup. Separate from what "Save" stores; "Load" never changes it.
 
     @property
     def showing_file(self):
@@ -1941,7 +1941,7 @@ class LastShownDesktop(Base):
             return setup_of(json.load(fh)).get("Showing")  # (the two-monitor setup's)
 
     def three_desktops(self):
-        """c on desktop 1, a on desktop 2, b on desktop 3 (showing); saved with desktop 3 showing."""
+        # c on desktop 1, a on desktop 2, b on desktop 3 (showing); saved with desktop 3 showing.
         a, b, c = self.win.add("A"), self.win.add("B"), self.win.add("C")
         m = self.manager()
         self.win.foreground = a
@@ -2024,9 +2024,9 @@ class LastShownDesktop(Base):
 
 
 class Ending(Base):
-    """end(): what every way the app ends calls. Every window comes back, then nothing that still
-    runs before the process is gone (timer, shortcut key, an error message's message loop) can hide
-    a window again or record the restored windows over the last snapshot."""
+    # end(): what every way the app ends calls. Every window comes back, then nothing that still
+    # runs before the process is gone (timer, shortcut key, an error message's message loop) can hide
+    # a window again or record the restored windows over the last snapshot.
 
     def arrange(self):
         a = self.win.add("A")
@@ -2081,9 +2081,9 @@ class Ending(Base):
         self.assertEqual((len(m2.desktops_of(D1)), len(m2.desktops_of(D2))), (2, 2), "both desktops back")
 
     def test_a_switch_the_app_ends_during_hides_nothing_and_writes_nothing(self):
-        """An error while the slide starts (switch_starting) ends the app in the middle of a switch:
-        when the switch resumes it must not hide the windows the ending just showed, nor record
-        anything over the last snapshot."""
+        # An error while the slide starts (switch_starting) ends the app in the middle of a switch:
+        # when the switch resumes it must not hide the windows the ending just showed, nor record
+        # anything over the last snapshot.
         a = self.win.add("A")
         m = self.manager()
         m.sync()
@@ -2120,12 +2120,12 @@ class Ending(Base):
 
 
 class MovingAcrossMonitors(Base):
-    """Moving windows and desktops to another monitor: done through the window placement, so a
-    minimized window really moves, and a window of a desktop that is not on screen is never shown
-    (no flash, no focus) on the way."""
+    # Moving windows and desktops to another monitor: done through the window placement, so a
+    # minimized window really moves, and a window of a desktop that is not on screen is never shown
+    # (no flash, no focus) on the way.
 
     def shown_calls(self, h, since):
-        """Every call after `since` that showed window h (show commands, placements that show)."""
+        # Every call after `since` that showed window h (show commands, placements that show).
         return [c for c in self.win.calls[since:]
                 if c[1] == h and ((c[0] == "show" and c[2] != N.SW_HIDE) or (c[0] == "placement" and c[2] != N.SW_HIDE))]
 
@@ -2204,10 +2204,10 @@ class MovingAcrossMonitors(Base):
 
 
 class DockedBars(Base):
-    """A window's placement is in workspace coordinates: measured from the top-left of the main
-    display's work area. With a taskbar or app bar docked at the main display's left or top, they
-    are not screen coordinates, and windows moved between monitors must still land inside the
-    target monitor's work area."""
+    # A window's placement is in workspace coordinates: measured from the top-left of the main
+    # display's work area. With a taskbar or app bar docked at the main display's left or top, they
+    # are not screen coordinates, and windows moved between monitors must still land inside the
+    # target monitor's work area.
 
     def dock(self, left=0, top=0):
         main = self.win.screen_list[0]
@@ -2254,8 +2254,8 @@ class DockedBars(Base):
 
 
 class UnplugDpi(Base):
-    """A DPI-unaware window sees the desktop scaled (here by 2/3). Its placement is read and
-    written in those units, so the displays must be read in the same units."""
+    # A DPI-unaware window sees the desktop scaled (here by 2/3). Its placement is read and
+    # written in those units, so the displays must be read in the same units.
 
     def test_a_dpi_unaware_window_lands_at_the_same_relative_place_on_the_main_display(self):
         a = self.win.add("Old app", 1, rect=(1920 + 960, 520, 1920 + 1460, 820), dpi_scale=2 / 3)
@@ -2321,8 +2321,8 @@ class SameBoot(Base):
         self.assertFalse(same_boot(1000, "x", w))
 
     def reboot_later(self):
-        """The computer restarts, and DisplayDesktop starts later in the new boot than the files
-        were written in the old one (so the uptime alone would say 'same boot')."""
+        # The computer restarts, and DisplayDesktop starts later in the new boot than the files
+        # were written in the old one (so the uptime alone would say 'same boot').
         old_uptime = self.win.tick
         self.win.reboot()
         self.win.tick = old_uptime + 3_600_000
@@ -2351,8 +2351,8 @@ class SameBoot(Base):
         self.assertTrue(self.visible(a))
 
     def test_a_journal_still_recovers_after_the_clock_was_set(self):
-        """The clock is corrected (time sync after a dual boot, the user) between hiding and the
-        crash, or between the crash and the restart: the windows must still come back."""
+        # The clock is corrected (time sync after a dual boot, the user) between hiding and the
+        # crash, or between the crash and the restart: the windows must still come back.
         for hours in (+1, -5):
             with self.subTest(hours=hours):
                 a = self.win.add("A", 0, pid=4242, cls="X")
@@ -2434,7 +2434,7 @@ class CaptureBudget(Base):
 
 
 class BackgroundPreviews(Base):
-    """Previews of the shown desktops' windows are taken in the background (no switch waits on one)."""
+    # Previews of the shown desktops' windows are taken in the background (no switch waits on one).
 
     def shot(self, age_s: float):
         return SimpleNamespace(at=time.monotonic() - age_s)
@@ -2479,8 +2479,8 @@ class BackgroundPreviews(Base):
 
 
 class PreviewsOff(Base):
-    """Disable Overview previews: no capture at all while off (background, switch), previews freed at
-    once; on again, taken as before."""
+    # Disable Overview previews: no capture at all while off (background, switch), previews freed at
+    # once; on again, taken as before.
 
     def test_off_nothing_is_captured_and_the_previews_are_freed(self):
         a, b = self.win.add("A"), self.win.add("B")
@@ -2520,7 +2520,7 @@ class PreviewsOff(Base):
 
 
 class OverviewIcons(unittest.TestCase):
-    """With previews off the store is empty: the Overview draws a hidden window's icon in its tile."""
+    # With previews off the store is empty: the Overview draws a hidden window's icon in its tile.
 
     def test_a_hidden_window_without_a_preview_shows_its_icon(self):
         from src import overview as O
@@ -2544,7 +2544,7 @@ class OverviewIcons(unittest.TestCase):
 
 
 class SnapshotWorker(unittest.TestCase):
-    """WindowSnapshots' background worker (a stand-in capture: no real window)."""
+    # WindowSnapshots' background worker (a stand-in capture: no real window).
 
     def setUp(self):
         from src import snapshots as SN
@@ -2623,9 +2623,9 @@ class Layout(Base):
 
 
 class PlacesWrites(Base):
-    """places.json is written only when what it holds changes (a move, a title, a window closed, a
-    desktop added), for the heartbeat, and when forced; an unchanged record (every 2 s) writes nothing,
-    and a failed write is made again at the next record."""
+    # places.json is written only when what it holds changes (a move, a title, a window closed, a
+    # desktop added), for the heartbeat, and when forced; an unchanged record (every 2 s) writes nothing,
+    # and a failed write is made again at the next record.
 
     def setUp(self):
         super().setUp()

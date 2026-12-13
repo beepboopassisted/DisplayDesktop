@@ -1,17 +1,17 @@
-"""The Check For Updates dialog (Settings' Check For Updates button): asks GitHub for the latest
-release (update.fetch, on a thread of its own so the dialog never freezes) and says what it found:
-
-- a newer release: the button is enabled;
-- the same version: "You are on the latest: <version>", the button greyed;
-- this version newer than the latest release: it can't be a real one (corrupt), the button enabled to
-  replace it;
-- no answer (offline, GitHub unreachable): why, the button greyed.
-
-The button is "Update Now" (selfupdate: download, check, unpack, swap the files after the app quits,
-start it again) where this copy can update itself, else "Download Latest" (the release zip opened in
-the browser: a git clone, a folder it can't write); Update Now failing makes it "Download Now" (the same zip:
-the user reinstalls from it), in that dialog only. Close (the default; Esc, Enter) closes it. One
-instance: opening it again brings it to the front."""
+# The Check For Updates dialog (Settings' Check For Updates button): asks GitHub for the latest
+# release (update.fetch, on a thread of its own so the dialog never freezes) and says what it found:
+#
+# - a newer release: the button is enabled;
+# - the same version: "You are on the latest: <version>", the button greyed;
+# - this version newer than the latest release: it can't be a real one (corrupt), the button enabled to
+#   replace it;
+# - no answer (offline, GitHub unreachable): why, the button greyed.
+#
+# The button is "Update Now" (selfupdate: download, check, unpack, swap the files after the app quits,
+# start it again) where this copy can update itself, else "Download Latest" (the release zip opened in
+# the browser: a git clone, a folder it can't write); Update Now failing makes it "Download Now" (the same zip:
+# the user reinstalls from it), in that dialog only. Close (the default; Esc, Enter) closes it. One
+# instance: opening it again brings it to the front.
 from __future__ import annotations
 
 import ctypes
@@ -108,8 +108,8 @@ def _leave(win) -> None:
 
 
 def outcome(current: str, result) -> tuple[str, bool, bool]:
-    """What the dialog says for a check's result (an update.Latest, or the exception it raised):
-    (text, the button enabled, a warning)."""
+    # What the dialog says for a check's result (an update.Latest, or the exception it raised):
+    # (text, the button enabled, a warning).
     if isinstance(result, BaseException):
         why = getattr(result, "strerror", None) or getattr(result, "reason", None) or result  # (no "[Errno n]")
         return L.f("update.failed", why), False, True
@@ -131,9 +131,9 @@ class UpdateWindow(_ReportDialog):
 
     @classmethod
     def show(cls, icon: int = 0, owner: int = 0, fetch=None, can_update: bool | None = None) -> "UpdateWindow | None":
-        """Opens the dialog and starts the check (`fetch`: update.fetch; tests give their own), or
-        brings the open one to the front. `can_update`: Update Now (True: as a normal copy) or Download Latest
-        (False); None: selfupdate.mode decides, on the check's thread. None while Windows reports no display."""
+        # Opens the dialog and starts the check (`fetch`: update.fetch; tests give their own), or
+        # brings the open one to the front. `can_update`: Update Now (True: as a normal copy) or Download Latest
+        # (False); None: selfupdate.mode decides, on the check's thread. None while Windows reports no display.
         if cls.current is not None and cls.current.hwnd:
             G.ShowWindow(cls.current.hwnd, N.SW_SHOW)
             G.SetForegroundWindow(cls.current.hwnd)
@@ -204,8 +204,8 @@ class UpdateWindow(_ReportDialog):
         self._show(IDOK)
 
     def _check(self, hwnd: int) -> None:
-        """On its own thread: the request (and how this copy can update itself), then the result handed to
-        the UI thread."""
+        # On its own thread: the request (and how this copy can update itself), then the result handed to
+        # the UI thread.
         try:
             self._result = self._fetch()
         except Exception as exc:  # noqa: BLE001 - every failure is shown, never raised
@@ -238,7 +238,7 @@ class UpdateWindow(_ReportDialog):
         return text_of(self._controls[ID_TEXT])
 
     def press(self) -> None:
-        """The button: Update Now, or Download Latest."""
+        # The button: Update Now, or Download Latest.
         if self._latest is None:
             return
         if self.can_update:
@@ -247,7 +247,7 @@ class UpdateWindow(_ReportDialog):
             self.download()
 
     def download(self) -> None:
-        """Download Latest: the newest release's zip, opened in the browser (it downloads it)."""
+        # Download Latest: the newest release's zip, opened in the browser (it downloads it).
         url = self._latest.url if self._latest is not None else ""
         if url.startswith("https://github.com/"):
             _ShellExecuteW(0, "open", url, None, None, 1)  # SW_SHOWNORMAL

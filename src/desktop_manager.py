@@ -1,17 +1,16 @@
-"""Per-monitor virtual desktop manager.
-
-Does not use the Windows virtual desktop system; it keeps window sets per monitor and, on a switch,
-hides/shows only the windows on that monitor. Desktops are dynamic and each monitor has its own
-count; numbering is global across monitors (Monitor 1: 1-2-3, Monitor 2: 4-5-6 ...).
-
-Key invariants:
-- A visible eligible window is always in its monitor's current desktop set.
-- Only windows in _hidden (hidden by us) are ever re-shown. Windows an app hid itself are dropped.
-- Hung windows are never hidden.
-- try_hide / show_if_ours are the only hide/show paths.
-
-Window sets are dicts used as insertion-ordered sets ({hwnd: None}).
-"""
+# Per-monitor virtual desktop manager.
+#
+# Does not use the Windows virtual desktop system; it keeps window sets per monitor and, on a switch,
+# hides/shows only the windows on that monitor. Desktops are dynamic and each monitor has its own
+# count; numbering is global across monitors (Monitor 1: 1-2-3, Monitor 2: 4-5-6 ...).
+#
+# Key invariants:
+# - A visible eligible window is always in its monitor's current desktop set.
+# - Only windows in _hidden (hidden by us) are ever re-shown. Windows an app hid itself are dropped.
+# - Hung windows are never hidden.
+# - try_hide / show_if_ours are the only hide/show paths.
+#
+# Window sets are dicts used as insertion-ordered sets ({hwnd: None}).
 from __future__ import annotations
 
 import json
@@ -94,8 +93,8 @@ class MonitorState:
 
 
 def display_names(screens, monitor_paths: dict[str, str], name_of) -> dict[str, str]:
-    """Device -> display name (native.display_name of its monitor path). Displays with the same
-    name get " (2)", " (3)"... left to right, then top to bottom. "" when the monitor is unknown."""
+    # Device -> display name (native.display_name of its monitor path). Displays with the same
+    # name get " (2)", " (3)"... left to right, then top to bottom. "" when the monitor is unknown.
     out: dict[str, str] = {}
     seen: dict[str, int] = {}
     for s in sorted(screens, key=lambda s: (s.bounds[0], s.bounds[1])):
@@ -109,8 +108,8 @@ def display_names(screens, monitor_paths: dict[str, str], name_of) -> dict[str, 
 
 
 class Displaced:
-    """A window whose saved monitor is not attached. It stays where Windows put it, and goes
-    back when that monitor is attached again, unless the user moves it meanwhile."""
+    # A window whose saved monitor is not attached. It stays where Windows put it, and goes
+    # back when that monitor is attached again, unless the user moves it meanwhile.
 
     def __init__(self, entry: Entry):
         self.entry = entry
@@ -121,7 +120,7 @@ class Displaced:
 
 
 class _HideContext:
-    """State shared by the hides of one operation (switch or move)."""
+    # State shared by the hides of one operation (switch or move).
 
     def __init__(self, floating: dict[int, list[int]]):
         self.floating = floating
@@ -134,7 +133,7 @@ class _HideContext:
 
 
 class _Lazy:
-    """A value made on first use, then reused (one window scan shared by a whole pass)."""
+    # A value made on first use, then reused (one window scan shared by a whole pass).
 
     def __init__(self, make: Callable):
         self._make, self._done, self._value = make, False, None
@@ -146,8 +145,8 @@ class _Lazy:
 
 
 def hidden_windows(w, ours, own_pid: int) -> list[int]:
-    """Hidden windows the user may want back, by title (see DesktopManager.hidden_windows). `ours`:
-    windows on our desktops or hidden by us (they come back with their desktop)."""
+    # Hidden windows the user may want back, by title (see DesktopManager.hidden_windows). `ours`:
+    # windows on our desktops or hidden by us (they come back with their desktop).
     found = []
     for h in w.enum_windows():
         if h in ours or w.is_window_visible(h) or w.get_root(h) != h or w.get_pid(h) == own_pid:
@@ -161,8 +160,8 @@ def hidden_windows(w, ours, own_pid: int) -> list[int]:
 
 
 class StartRestorer:
-    """Restore Hidden Windows before any desktop exists (Recovery at start): what
-    RestoreWindow needs of a DesktopManager. Nothing is ours yet, so a window shown is on screen."""
+    # Restore Hidden Windows before any desktop exists (Recovery at start): what
+    # RestoreWindow needs of a DesktopManager. Nothing is ours yet, so a window shown is on screen.
 
     def __init__(self, win):
         self._win = win
@@ -324,9 +323,9 @@ class DesktopManager:
         return None
 
     def _follow_monitors(self, devices: list[str]) -> list[MonitorState]:
-        """Display names (\\\\.\\DISPLAYn) can move to other monitors when one is attached: each
-        monitor's desktops follow the monitor (its device path), never the name. Returns the states
-        of monitors no longer attached."""
+        # Display names (\\.\DISPLAYn) can move to other monitors when one is attached: each
+        # monitor's desktops follow the monitor (its device path), never the name. Returns the states
+        # of monitors no longer attached.
         paths_ = self._monitor_paths
         old = self._monitors
         by_path = {st.path: st for st in old.values() if st.path}
@@ -349,18 +348,18 @@ class DesktopManager:
         return [st for st in old.values() if id(st) not in taken]
 
     def _use_setup(self, setup: tuple) -> None:
-        """The display setup the last known places and shown desktops are read and recorded for."""
+        # The display setup the last known places and shown desktops are read and recorded for.
         self._setup = setup
         self._layout.use_setup(setup, self._monitor_ids)
         self._places.use_setup(setup, self._monitor_ids)
         self._last_shown.use_setup(setup)
 
     def _apply_setup(self) -> None:
-        """Displays were attached or detached and have settled: the last known places of this
-        display setup apply. Each display gets its desktops back and shows the desktop it showed
-        last in this setup; every window recorded there goes back to its display, desktop and
-        position. Nothing vanishes unasked: the window in use stays in view (on its recorded
-        display), and windows with no place in this setup move along with their display's switch."""
+        # Displays were attached or detached and have settled: the last known places of this
+        # display setup apply. Each display gets its desktops back and shows the desktop it showed
+        # last in this setup; every window recorded there goes back to its display, desktop and
+        # position. Nothing vanishes unasked: the window in use stays in view (on its recorded
+        # display), and windows with no place in this setup move along with their display's switch.
         self._setup_due = False
         self._use_setup(setup_key(self._monitor_ids.values()))
         self._places_signature = None  # (recorded at once, in this setup)
@@ -421,18 +420,20 @@ class DesktopManager:
             self._relaunch_apps(resumed)
 
     def _relaunch_apps(self, only=None) -> None:
-        """Auto-Restore Applications: Windows restarted since places.json was written, or the user
-        signed in again (a shutdown with Fast Startup keeps the uptime; never after a restart of
-        DisplayDesktop alone), so each app that had windows in the display setup of the last record
-        (places "Displays", whatever is attached now) is started again, unless it already runs (Windows or a startup entry started it again): a
-        packaged app (Store apps, packaged programs) by its app id, as the Start menu does, until each
-        window of it is back (one start at a time: _next_app_starts); any other program with its own command line, once per process. Programs whose command
-        line could not be read (elevated) are not. Their windows then go back to their places as
-        they open (the startup grace); with displays that are not the last record's (fewer, more,
-        others), a window that finds no place goes to the main display's desktop 1. Not when the user
-        quit DisplayDesktop before Windows ended that session. Never in test mode. `only`: the places
-        whose apps start (the displays back: places.resume_last_setup's; then never an app the
-        startup's relaunch dealt with)."""
+        # Auto-Restore Applications: Windows restarted since places.json was written, or the user
+        # signed in again (a shutdown with Fast Startup keeps the uptime; never after a restart of
+        # DisplayDesktop alone), so each app that had windows in the display setup of the last record
+        # (places "Displays", whatever is attached now) is started again, unless it already runs (Windows or a startup
+        # entry started it again): a
+        # packaged app (Store apps, packaged programs) by its app id, as the Start menu does, until each
+        # window of it is back (one start at a time: _next_app_starts); any other program with its own command line,
+        # once per process. Programs whose command
+        # line could not be read (elevated) are not. Their windows then go back to their places as
+        # they open (the startup grace); with displays that are not the last record's (fewer, more,
+        # others), a window that finds no place goes to the main display's desktop 1. Not when the user
+        # quit DisplayDesktop before Windows ended that session. Never in test mode. `only`: the places
+        # whose apps start (the displays back: places.resume_last_setup's; then never an app the
+        # startup's relaunch dealt with).
         if paths.is_test_mode():
             return
         what = "Restore Applications When Displays Return" if only is not None else "Auto-Restore Applications"
@@ -518,11 +519,11 @@ class DesktopManager:
             self.log(f"Auto-Restore Applications: started {s[4]}.")
 
     def _restore(self, windows: list[int], store: WindowLayout) -> None:
-        """Puts windows back on their monitor, desktop and position, where the store (last known
-        places at startup, saved desktops on "Load") has a place for them; the others are
-        left to normal adoption (they stay where Windows created them). Placed quietly (no switch).
-        One assign() over all windows: each app's windows take its places by count, first to first
-        (layout.WindowLayout.assign)."""
+        # Puts windows back on their monitor, desktop and position, where the store (last known
+        # places at startup, saved desktops on "Load") has a place for them; the others are
+        # left to normal adoption (they stay where Windows created them). Placed quietly (no switch).
+        # One assign() over all windows: each app's windows take its places by count, first to first
+        # (layout.WindowLayout.assign).
         # Not responding: placing it would block (and it is not bound, so not half-restored)
         todo = [h for h in windows if not store.is_bound(h) and not self._win.is_hung(h)]
         if not todo:
@@ -542,11 +543,11 @@ class DesktopManager:
                     self._settling[h] = [entry, until, self._normal_rect(h, self._layout.resizes(entry)), 0]
 
     def _reopen(self, windows: list[int]) -> None:
-        """Windows new on a desktop get their instance number in their app (reopen.Instances; oldest
-        first). One whose number belonged to a window closed while DisplayDesktop runs goes to that
-        window's display, desktop and position, when the same displays are attached (setup). On a
-        desktop not shown it goes there hidden, unless it is the window in use: then its display
-        switches to that desktop. Not while displays settle, nor for windows the startup restore placed."""
+        # Windows new on a desktop get their instance number in their app (reopen.Instances; oldest
+        # first). One whose number belonged to a window closed while DisplayDesktop runs goes to that
+        # window's display, desktop and position, when the same displays are attached (setup). On a
+        # desktop not shown it goes there hidden, unless it is the window in use: then its display
+        # switches to that desktop. Not while displays settle, nor for windows the startup restore placed.
         w = self._win
         inst, places = self._instances, self._places
         inst.prune(w.is_window)
@@ -630,15 +631,15 @@ class DesktopManager:
 
     @property
     def settling(self) -> bool:
-        """Windows put back at start are still within Auto-Restore Applications's delay (the tray syncs faster)."""
+        # Windows put back at start are still within Auto-Restore Applications's delay (the tray syncs faster).
         return bool(self._settling)
 
     def _resettle(self) -> None:
-        """Windows put back at startup whose app moves them or shows them again right after (a browser
-        restoring its own session places its windows a moment after they open; without this the
-        last of them stay where the app put them): put back again, until SETTLE_MS after their
-        placement, at most SETTLE_TRIES times. A window moved to another desktop or monitor since is
-        left as it is. Auto-Restore Applications turned off (settle_ms 0): none any more."""
+        # Windows put back at startup whose app moves them or shows them again right after (a browser
+        # restoring its own session places its windows a moment after they open; without this the
+        # last of them stay where the app put them): put back again, until SETTLE_MS after their
+        # placement, at most SETTLE_TRIES times. A window moved to another desktop or monitor since is
+        # left as it is. Auto-Restore Applications turned off (settle_ms 0): none any more.
         if self.settle_ms <= 0:
             self._settling.clear()
             return
@@ -670,11 +671,11 @@ class DesktopManager:
 
     @staticmethod
     def _goes_hidden(entry: Entry, st: MonitorState | None) -> bool:
-        """_place_at would hide the window: its desktop on that monitor is not the one shown."""
+        # _place_at would hide the window: its desktop on that monitor is not the one shown.
         return st is not None and min(max(entry.Desktop, 0), MAX_DESKTOPS_PER_MONITOR - 1) != st.current
 
     def _journal_pass(self, hiding: _Lazy, handles: list[int]) -> None:
-        """The windows a pass is about to hide, put in the journal in one write (not one per window)."""
+        # The windows a pass is about to hide, put in the journal in one write (not one per window).
         if handles:
             self._journal_first(hiding.get(), handles)
 
@@ -682,7 +683,7 @@ class DesktopManager:
         self._journal_in(ctx, {c for h in handles for c in (h, *ctx.floating.get(h, ()))})
 
     def _journal_in(self, ctx: _HideContext, ahead: set[int]) -> None:
-        """Journal-ahead write for a hide context; its disk time is not taken from the preview budget."""
+        # Journal-ahead write for a hide context; its disk time is not taken from the preview budget.
         t0 = time.perf_counter()
         w = self._win
         # only windows the hides will really hide (a listed window its own app hides later would be
@@ -697,10 +698,10 @@ class DesktopManager:
         ctx.start += time.perf_counter() - t0
 
     def _pass_hide_context(self) -> _Lazy:
-        """One hide context for a whole pass (restore, Load, displaced windows), made on the first
-        hide: one scan for floating windows, and one CAPTURE_BUDGET_MS of preview captures for the
-        pass, not for every window (40 windows put back on hidden desktops would otherwise each get
-        a PrintWindow, all in one sync)."""
+        # One hide context for a whole pass (restore, Load, displaced windows), made on the first
+        # hide: one scan for floating windows, and one CAPTURE_BUDGET_MS of preview captures for the
+        # pass, not for every window (40 windows put back on hidden desktops would otherwise each get
+        # a PrintWindow, all in one sync).
         return _Lazy(lambda: _HideContext(self._floating_window_map()))
 
     def _place_entry(self, h: int, entry: Entry, hiding: _Lazy) -> None:
@@ -712,9 +713,9 @@ class DesktopManager:
         self._place_at(h, entry, st, hiding)
 
     def _place_at(self, h: int, entry: Entry, st: MonitorState, hiding: _Lazy) -> bool:
-        """Moves a window to the saved desktop and position on the given monitor. Returns False
-        (and does nothing) for a window that is not responding. `hiding`: the pass's hide context
-        (_pass_hide_context)."""
+        # Moves a window to the saved desktop and position on the given monitor. Returns False
+        # (and does nothing) for a window that is not responding. `hiding`: the pass's hide context
+        # (_pass_hide_context).
         w = self._win
         if w.is_hung(h):
             return False
@@ -747,7 +748,7 @@ class DesktopManager:
         return True
 
     def _unregister(self, h: int) -> str | None:
-        """Removes a window from every desktop of every monitor. Returns the device it was on."""
+        # Removes a window from every desktop of every monitor. Returns the device it was on.
         device = None
         for st in self._monitors.values():
             for s in st.desktops:
@@ -756,8 +757,8 @@ class DesktopManager:
         return device
 
     def _handle_displaced(self) -> None:
-        """Puts displaced windows back once their monitor is attached again. While it is not, a
-        displaced window that the user moves (desktop, monitor or position) is released."""
+        # Puts displaced windows back once their monitor is attached again. While it is not, a
+        # displaced window that the user moves (desktop, monitor or position) is released.
         if not self._displaced:
             return  # (every sync: nothing to do, nothing to make)
         w = self._win
@@ -788,18 +789,18 @@ class DesktopManager:
                 self._displaced.pop(h, None)  # moved by the user: not moved back later
 
     def _remember_shown(self, st: MonitorState) -> None:
-        """Remembers the desktop the monitor shows now (showing.json), so DisplayDesktop goes back
-        to it next time it starts. Only for changes the user makes, never for the desktop that
-        startup or "Load" brings back. Not after end(), nor while displays settle (the setup it
-        belongs to is not known yet)."""
+        # Remembers the desktop the monitor shows now (showing.json), so DisplayDesktop goes back
+        # to it next time it starts. Only for changes the user makes, never for the desktop that
+        # startup or "Load" brings back. Not after end(), nor while displays settle (the setup it
+        # belongs to is not known yet).
         if self._ended or self._setup_due:
             return
         self._last_shown.set(self._monitor_ids.get(st.device, ""), st.current)
 
     def _show_saved_desktops(self) -> None:
-        """A monitor whose desktop to show (the last one shown at startup, the saved one after
-        "Load") is not showing yet switches to it as soon as that desktop has windows
-        again, but only within the grace time."""
+        # A monitor whose desktop to show (the last one shown at startup, the saved one after
+        # "Load") is not showing yet switches to it as soon as that desktop has windows
+        # again, but only within the grace time.
         now = self._win.tick_count64()
         for st in list(self._monitors.values()):
             if st.pending_show < 0:
@@ -813,9 +814,9 @@ class DesktopManager:
                     self._switch_to_core(st, target, remember=False)
 
     def save_desktops(self) -> int:
-        """Tray "Save": saves where every window is now (monitor, desktop, position) and
-        which desktop each monitor shows. Returns the number of windows saved (-1: not written;
-        layout.NOT_READ_YET: the save there can't be read right now)."""
+        # Tray "Save": saves where every window is now (monitor, desktop, position) and
+        # which desktop each monitor shows. Returns the number of windows saved (-1: not written;
+        # layout.NOT_READ_YET: the save there can't be read right now).
         if self._ended:
             return 0
         self.sync()
@@ -924,9 +925,9 @@ class DesktopManager:
     # ------------------------------------------------------------ persistence and recovery
 
     def _matches(self, rec: dict) -> bool:
-        """A journal record is still the window we hid: same handle, invisible, same process (pid and,
-        when recorded, its start time: a pid can be used again after a reboot, a start time can't)
-        and same class."""
+        # A journal record is still the window we hid: same handle, invisible, same process (pid and,
+        # when recorded, its start time: a pid can be used again after a reboot, a start time can't)
+        # and same class.
         w = self._win
         h = rec["Handle"]
         if not w.is_window(h) or w.is_window_visible(h):
@@ -941,17 +942,17 @@ class DesktopManager:
         return not now or now == started  # unreadable now (e.g. another elevation): pid + class decide
 
     def _recover_previous_session(self) -> None:
-        """Shows windows a previous run hid and could not restore (crash or kill), from every journal
-        it may have left (`_journals`). The clock is not used to tell boots apart here: a clock set
-        in the meantime must never leave windows hidden. The uptime rules out most other boots, and
-        each window must still be the same process (pid + start time) and class."""
+        # Shows windows a previous run hid and could not restore (crash or kill), from every journal
+        # it may have left (`_journals`). The clock is not used to tell boots apart here: a clock set
+        # in the meantime must never leave windows hidden. The uptime rules out most other boots, and
+        # each window must still be the same process (pid + start time) and class.
         self.recovery_problem = None  # (only what these journals say: an earlier problem was told)
         for path in self._journals:
             self._recover_journal(path)
 
     def _recover_later_due(self) -> None:
-        """Journals that could not be opened at start (held, a cloud file not available yet, their
-        folder offline) are read again now and then (every sync, at most every READ_RETRY_S)."""
+        # Journals that could not be opened at start (held, a cloud file not available yet, their
+        # folder offline) are read again now and then (every sync, at most every READ_RETRY_S).
         for path in list(self._recover_later):
             if paths.retry_due(path):
                 self._recover_later.remove(path)
@@ -963,9 +964,9 @@ class DesktopManager:
                 self.recovery_problem = self.recovery_problem or before
 
     def _recover_journal(self, path: str) -> None:
-        """One journal: its windows shown again, then it is deleted (also a damaged one). One that
-        can't be read now (held, a cloud file not available yet, its folder offline) is kept for
-        `_recover_later_due`: never called damaged, never deleted."""
+        # One journal: its windows shown again, then it is deleted (also a damaged one). One that
+        # can't be read now (held, a cloud file not available yet, its folder offline) is kept for
+        # `_recover_later_due`: never called damaged, never deleted.
         w = self._win
         own = False
         read = False
@@ -1047,12 +1048,12 @@ class DesktopManager:
         datafolder.forget_left_journal(path)  # (read and gone: a later start must not look for it)
 
     def _read_later(self, path: str, offline: bool = False) -> None:
-        """Read again later. After UNREAD_TELL failed reads of a journal that is there the user is
-        told once (late_problem: Recovery, with Restore Hidden Windows), the
-        reads go on. One whose folder is offline is tried every 2 × PAUSE_GONE_S (after OFFLINE_TRIES
-        every 10 × PAUSE_GONE_S, except for the folder in use and the default folder), never given up,
-        without telling (it may not even exist: its folder's own problem, e.g. the chosen folder
-        unreachable, is told already)."""
+        # Read again later. After UNREAD_TELL failed reads of a journal that is there the user is
+        # told once (late_problem: Recovery, with Restore Hidden Windows), the
+        # reads go on. One whose folder is offline is tried every 2 × PAUSE_GONE_S (after OFFLINE_TRIES
+        # every 10 × PAUSE_GONE_S, except for the folder in use and the default folder), never given up,
+        # without telling (it may not even exist: its folder's own problem, e.g. the chosen folder
+        # unreachable, is told already).
         tries = self._offline_tries if offline else self._unread_tries
         tries[path] = tries.get(path, 0) + 1
         if not offline and tries[path] == UNREAD_TELL:
@@ -1070,14 +1071,14 @@ class DesktopManager:
             self._recover_later.append(path)
 
     def _unread(self, path: str) -> str | None:
-        """The entry of `_recover_later` for this path, however it is spelled (case, separators)."""
+        # The entry of `_recover_later` for this path, however it is spelled (case, separators).
         return next((p for p in self._recover_later if datafolder.same(p, path)), None)
 
     @staticmethod
     def _move_aside(path: str) -> str:
-        """A crashed run's journal that can't be read now, where ours is written: renamed to a name
-        of its own (read later, by this run or the next start: datafolder.journals). Returns where
-        it is now (the same path if it can't be moved: held)."""
+        # A crashed run's journal that can't be read now, where ours is written: renamed to a name
+        # of its own (read later, by this run or the next start: datafolder.journals). Returns where
+        # it is now (the same path if it can't be moved: held).
         aside = f"{path}.{os.urandom(4).hex()}{LATER_SUFFIX}"  # (never over an older one set aside)
         try:
             os.replace(path, aside)
@@ -1086,8 +1087,8 @@ class DesktopManager:
             return path
 
     def _clear_way(self) -> bool:
-        """Before our journal is written or deleted: a crashed run's journal still unread where ours
-        goes is moved aside first. False while it can't be (ours must then wait: never over it)."""
+        # Before our journal is written or deleted: a crashed run's journal still unread where ours
+        # goes is moved aside first. False while it can't be (ours must then wait: never over it).
         entry = self._unread(self._state_file)
         if entry is None:
             return True
@@ -1104,19 +1105,19 @@ class DesktopManager:
         return True
 
     def _persist_hidden(self) -> None:
-        """Called after every change: writes the journal of hidden windows and records the last
-        known places. Not after end(): the last snapshot stays as it was taken."""
+        # Called after every change: writes the journal of hidden windows and records the last
+        # known places. Not after end(): the last snapshot stays as it was taken.
         if self._ended:
             return
         self._write_journal()
         self._record_places()
 
     def _record_places(self) -> None:
-        """places.json: recorded at once when a window opened, closed or moved to another desktop
-        or monitor, and every REFRESH_MS (2 s) otherwise, so moved or resized windows are current
-        too (the file is only written when something changed). During the startup grace time,
-        places of the last session that no window took yet are kept. Nothing while displays settle
-        (attached or detached: Windows moves windows meanwhile; each setup keeps its own record)."""
+        # places.json: recorded at once when a window opened, closed or moved to another desktop
+        # or monitor, and every REFRESH_MS (2 s) otherwise, so moved or resized windows are current
+        # too (the file is only written when something changed). During the startup grace time,
+        # places of the last session that no window took yet are kept. Nothing while displays settle
+        # (attached or detached: Windows moves windows meanwhile; each setup keeps its own record).
         if self._setup_due:
             self._places.heartbeat()
             return
@@ -1215,10 +1216,10 @@ class DesktopManager:
             pass
 
     def _drop_stale_journal(self, at_exit: bool = False) -> None:
-        """Our journals in folders we moved away from, kept there while the new folder had none of
-        ours: deleted once ours is in the new folder, or at exit (left, one would be read as a
-        crashed run's). One in a paused folder is tried later (never blocks on it); at exit only an
-        offline one is left, and one that can't be deleted is emptied."""
+        # Our journals in folders we moved away from, kept there while the new folder had none of
+        # ours: deleted once ours is in the new folder, or at exit (left, one would be read as a
+        # crashed run's). One in a paused folder is tried later (never blocks on it); at exit only an
+        # offline one is left, and one that can't be deleted is emptied.
         keep = []
         for stale in self._stale_journals:
             if datafolder.same(stale, self._state_file) or self._is_alt(stale) or \
@@ -1292,10 +1293,10 @@ class DesktopManager:
         return {"UptimeMs": w.tick_count64(), "Writer": self._writer, "Windows": records}
 
     def _write_records(self, handles, at_exit: bool = False) -> bool:
-        """Writes our journal. While a crashed run's unread journal holds our path and can't be moved
-        aside, ours goes to a name of its own that a start also reads (`<JOURNAL>.<writer>.later.json`):
-        windows hidden meanwhile are never without a record. `at_exit`: a folder that may be offline
-        is not touched (exit must not wait for the network timeout): the default folder instead."""
+        # Writes our journal. While a crashed run's unread journal holds our path and can't be moved
+        # aside, ours goes to a name of its own that a start also reads (`<JOURNAL>.<writer>.later.json`):
+        # windows hidden meanwhile are never without a record. `at_exit`: a folder that may be offline
+        # is not touched (exit must not wait for the network timeout): the default folder instead.
         data = self._journal_data(handles)
         if at_exit and not self._reachable(os.path.dirname(self._state_file)):
             return self._write_fallback(data)
@@ -1315,10 +1316,10 @@ class DesktopManager:
         return self._write_fallback(data)
 
     def _write_fallback(self, data) -> bool:
-        """Our journal could not be written in the folder in use (offline, paused, the file held or
-        refused): it goes to the default folder instead, which every start reads too (never over a
-        crashed run's unread journal there). Deleted once ours is written in the folder in use
-        again. Only for the real data folder (not tests)."""
+        # Our journal could not be written in the folder in use (offline, paused, the file held or
+        # refused): it goes to the default folder instead, which every start reads too (never over a
+        # crashed run's unread journal there). Deleted once ours is written in the folder in use
+        # again. Only for the real data folder (not tests).
         folder = os.path.dirname(self._state_file)
         if not self._fallback_allowed:
             return False
@@ -1349,7 +1350,7 @@ class DesktopManager:
         self._fallback_journal = None
 
     def _in_use(self, path: str) -> bool:
-        """One of the journals this run writes now (ours, its alt, the fallback)."""
+        # One of the journals this run writes now (ours, its alt, the fallback).
         return datafolder.same(path, self._state_file) or self._is_alt(path) or \
             (self._fallback_journal is not None and datafolder.same(path, self._fallback_journal))
 
@@ -1357,8 +1358,8 @@ class DesktopManager:
         return self._alt_journal is not None and datafolder.same(path, self._alt_journal)
 
     def _retire_alt_journal(self) -> None:
-        """Ours under its own name in a folder we move away from: handled like our old journal there
-        (listed for the next start until ours is written in the new folder, then deleted)."""
+        # Ours under its own name in a folder we move away from: handled like our old journal there
+        # (listed for the next start until ours is written in the new folder, then deleted).
         alt, self._alt_journal = self._alt_journal, None
         if alt is None:
             return
@@ -1371,7 +1372,7 @@ class DesktopManager:
             self._stale_journals.append(alt)
 
     def _drop_alt_journal(self) -> None:
-        """Ours written under a name of its own (_write_records): deleted once it is not needed."""
+        # Ours written under a name of its own (_write_records): deleted once it is not needed.
         alt = self._alt_journal
         if alt is None:
             return
@@ -1388,9 +1389,9 @@ class DesktopManager:
         self._alt_journal = None
 
     def _journal_ahead(self, extra) -> bool:
-        """The journal, written BEFORE `extra` windows are hidden: the ones hidden now plus those. A
-        window listed but never hidden is harmless (recovery shows only windows that are invisible
-        and still the same process). The real list is written after the operation (_persist_hidden)."""
+        # The journal, written BEFORE `extra` windows are hidden: the ones hidden now plus those. A
+        # window listed but never hidden is harmless (recovery shows only windows that are invisible
+        # and still the same process). The real list is written after the operation (_persist_hidden).
         if self._ended:
             return True
         want = set(self._hidden) | set(extra)
@@ -1407,8 +1408,8 @@ class DesktopManager:
     # ------------------------------------------------------------ hide / show (the only paths)
 
     def _collect_previews(self) -> None:
-        """Installs the background previews finished so far, except those of windows we hid after
-        their capture began (half drawn)."""
+        # Installs the background previews finished so far, except those of windows we hid after
+        # their capture began (half drawn).
         if not self.previews:  # (one taken while they were turned off: dropped)
             self.snapshots.collect(lambda h, started: False)
             return
@@ -1417,9 +1418,9 @@ class DesktopManager:
                                and hidden_at.get(h, -1.0) < started)
 
     def set_previews(self, on: bool) -> None:
-        """Enable Overview Previews unchecked (off): no window is captured any more (none in the background,
-        none in a switch) and the previews taken are freed at once; the Overview shows hidden windows
-        as icons (visible ones keep their live thumbnails). On: they are taken again."""
+        # Enable Overview Previews unchecked (off): no window is captured any more (none in the background,
+        # none in a switch) and the previews taken are freed at once; the Overview shows hidden windows
+        # as icons (visible ones keep their live thumbnails). On: they are taken again.
         on = bool(on)
         if on == self.previews:
             return
@@ -1429,9 +1430,9 @@ class DesktopManager:
             self._used_at.clear()
 
     def _refresh_previews(self, is_window) -> None:
-        """Keeps the previews of the shown desktops' windows current in the background, so a switch
-        never waits on a capture: a window without one, one in use since its preview (at most every
-        PREVIEW_FRESH_S), and any preview older than PREVIEW_MAX_AGE_S. Nothing while they are off."""
+        # Keeps the previews of the shown desktops' windows current in the background, so a switch
+        # never waits on a capture: a window without one, one in use since its preview (at most every
+        # PREVIEW_FRESH_S), and any preview older than PREVIEW_MAX_AGE_S. Nothing while they are off.
         self._collect_previews()
         for d in (self._used_at, self._hidden_at):
             for h in [h for h in d if not is_window(h)]:
@@ -1457,9 +1458,9 @@ class DesktopManager:
         shots.refresh(wanted)
 
     def _try_hide(self, h: int, ctx: _HideContext) -> bool:
-        """Hides a window and records it as hidden by us. Hung windows are skipped (they stay visible
-        and sync moves them to the current desktop). Its floating windows are hidden with it. Never
-        after end(), not even by an operation that was already running when the app ended."""
+        # Hides a window and records it as hidden by us. Hung windows are skipped (they stay visible
+        # and sync moves them to the current desktop). Its floating windows are hidden with it. Never
+        # after end(), not even by an operation that was already running when the app ended.
         w = self._win
         if self._ended or not w.is_window(h) or not w.is_window_visible(h) or w.is_hung(h):
             return False
@@ -1494,8 +1495,8 @@ class DesktopManager:
         return True
 
     def _show_if_ours(self, h: int) -> None:
-        """Shows a window only if we hid it, with the floating windows we hid with it. Windows an app
-        hid itself (e.g. "close to tray") are left alone."""
+        # Shows a window only if we hid it, with the floating windows we hid with it. Windows an app
+        # hid itself (e.g. "close to tray") are left alone.
         w = self._win
         if h not in self._hidden:
             return
@@ -1546,11 +1547,11 @@ class DesktopManager:
                             self._refused_main[c] = h  # (retried only while its main window is shown)
 
     def _retry_refused_shows(self) -> None:
-        """Windows we hid whose show did not take (`_refused`, set by _show_if_ours) and that should be
-        on screen (on a monitor's shown desktop, or on no desktop: their monitor gone): shown again,
-        never activating, at every sync for REFUSED_SHOW_MS, then every REFUSED_RETRY_MS, never given
-        up: they stay ours and in the journal (exit shows them), and Restore Hidden Windows lists them
-        once overdue. Nothing to do (no set built) while none is refused."""
+        # Windows we hid whose show did not take (`_refused`, set by _show_if_ours) and that should be
+        # on screen (on a monitor's shown desktop, or on no desktop: their monitor gone): shown again,
+        # never activating, at every sync for REFUSED_SHOW_MS, then every REFUSED_RETRY_MS, never given
+        # up: they stay ours and in the journal (exit shows them), and Restore Hidden Windows lists them
+        # once overdue. Nothing to do (no set built) while none is refused.
         if not self._refused:
             return
         monitors = self._monitors.values()
@@ -1590,8 +1591,8 @@ class DesktopManager:
                 self._refused[h][1] = now + (0 if now - first < REFUSED_SHOW_MS else REFUSED_RETRY_MS)
 
     def _refused_overdue(self) -> set[int]:
-        """Refused windows tried for REFUSED_SHOW_MS that should still be on screen (on a monitor's
-        shown desktop or on no desktop): Restore Hidden Windows lists them."""
+        # Refused windows tried for REFUSED_SHOW_MS that should still be on screen (on a monitor's
+        # shown desktop or on no desktop): Restore Hidden Windows lists them.
         if not self._refused:
             return set()
         now = self._win.tick_count64()
@@ -1606,15 +1607,15 @@ class DesktopManager:
 
     @staticmethod
     def _order_for_capture(s: dict[int, None], focused: int, top_level: list[int]) -> list[int]:
-        """The focused window first, then the rest from top to bottom of the Z-order, so the capture
-        budget goes to the most visible windows."""
+        # The focused window first, then the rest from top to bottom of the Z-order, so the capture
+        # budget goes to the most visible windows.
         first = [focused] if focused in s else []
         return list(dict.fromkeys(first + [h for h in top_level if h in s] + list(s)))
 
     def _floating_window_map(self, top_level: list[int] | None = None) -> dict[int, list[int]]:
-        """Maps each main window to the visible floating windows above it that are not managed on their
-        own (palettes, tool windows, untitled popups). Transient UI (tooltips, menus) is skipped,
-        as is anything without a caption, resizable frame or title."""
+        # Maps each main window to the visible floating windows above it that are not managed on their
+        # own (palettes, tool windows, untitled popups). Transient UI (tooltips, menus) is skipped,
+        # as is anything without a caption, resizable frame or title.
         w = self._win
         vis, eligible = w.is_window_visible, self._eligible_shown
         result: dict[int, list[int]] = {}
@@ -1639,10 +1640,10 @@ class DesktopManager:
         return bool(self._win.is_window_visible(h)) and self._eligible_shown(h)
 
     def _eligible_shown(self, h: int) -> bool:
-        """_is_eligible for a window already found visible (loops over every window check that first,
-        inline: most top-level windows are invisible). Cheapest and most often failing checks first
-        (visible tool windows are the most common); the root last (an enumerated top-level window is
-        its own root: it almost never fails)."""
+        # _is_eligible for a window already found visible (loops over every window check that first,
+        # inline: most top-level windows are invisible). Cheapest and most often failing checks first
+        # (visible tool windows are the most common); the root last (an enumerated top-level window is
+        # its own root: it almost never fails).
         w = self._win
         ex = w.get_exstyle(h)
         if ex & 0x80 and not ex & 0x40000:  # WS_EX_TOOLWINDOW, not WS_EX_APPWINDOW
@@ -1669,7 +1670,7 @@ class DesktopManager:
     # ------------------------------------------------------------ numbering
 
     def _ordered_monitors(self) -> list[MonitorState]:
-        """Monitors sorted by screen layout (left to right, then top to bottom)."""
+        # Monitors sorted by screen layout (left to right, then top to bottom).
         bounds = {s.device: s.bounds for s in self._win.screens()}
         big = 2 ** 31 - 1
         return sorted(self._monitors.values(),
@@ -1692,8 +1693,8 @@ class DesktopManager:
     # ------------------------------------------------------------ sync
 
     def sync(self) -> None:
-        """Syncs state with reality: adopt new windows, drop closed ones, move windows that changed
-        monitors, recover hidden windows from monitors that disappeared."""
+        # Syncs state with reality: adopt new windows, drop closed ones, move windows that changed
+        # monitors, recover hidden windows from monitors that disappeared.
         if self._ended:
             return
         w = self._win
@@ -1912,7 +1913,7 @@ class DesktopManager:
             self._recover_later_due()  # (crash journals that could not be read at start)
 
     def get_layout(self) -> list[MonitorEntry]:
-        """Full layout for the overview (with global numbers)."""
+        # Full layout for the overview (with global numbers).
         self.sync()
         w = self._win
         result = []
@@ -1933,9 +1934,9 @@ class DesktopManager:
     # ------------------------------------------------------------ switching
 
     def switch_relative(self, delta: int) -> None:
-        """Next/previous desktop on the monitor under the mouse cursor. Never creates a desktop (that
-        is the overview's "+"): past the first or last desktop nothing changes and edge_reached
-        fires."""
+        # Next/previous desktop on the monitor under the mouse cursor. Never creates a desktop (that
+        # is the overview's "+"): past the first or last desktop nothing changes and edge_reached
+        # fires.
         dev = self._win.monitor_device_under_cursor()
         if dev is None or self._ended:
             return
@@ -1968,8 +1969,8 @@ class DesktopManager:
         self._switch_to_core(st, len(st.desktops) - 1)
 
     def _switch_to_core(self, st: MonitorState, target: int, remember: bool = True) -> None:
-        """remember=False: the switch brings back a desktop (startup, "Load"), it is not
-        the user's choice, so the last shown desktop stays as it was."""
+        # remember=False: the switch brings back a desktop (startup, "Load"), it is not
+        # the user's choice, so the last shown desktop stays as it was.
         w = self._win
         st.pending_show = -1  # a switch (by the user or ours) replaces the saved desktop to show
         if remember:
@@ -2019,8 +2020,8 @@ class DesktopManager:
         self._fire_switched(self._build_info(st))
 
     def focus_window(self, h: int) -> None:
-        """Goes to a window: switches to its desktop first if needed, restores it if minimized,
-        then focuses it."""
+        # Goes to a window: switches to its desktop first if needed, restores it if minimized,
+        # then focuses it.
         w = self._win
         if self._ended:
             return
@@ -2044,7 +2045,7 @@ class DesktopManager:
     # ------------------------------------------------------------ moving windows and desktops
 
     def move_window_to_desktop(self, h: int, dst_device: str, dst_local: int) -> None:
-        """Moves a window to any desktop on any monitor (overview drag and drop / menu)."""
+        # Moves a window to any desktop on any monitor (overview drag and drop / menu).
         if self._ended:
             return
         self.sync()
@@ -2071,7 +2072,7 @@ class DesktopManager:
         self._persist_hidden()
 
     def move_desktop_to_monitor(self, src_device: str, src_local: int, dst_device: str) -> None:
-        """Moves a desktop with all its windows to another monitor (appended at the end)."""
+        # Moves a desktop with all its windows to another monitor (appended at the end).
         if self._ended:
             return
         self.sync()
@@ -2114,9 +2115,9 @@ class DesktopManager:
         self._remember_shown(src)  # its shown desktop's number may have changed
 
     def swap_desktops(self, device: str, a: int, b: int) -> None:
-        """Swaps two desktops of one monitor (overview: drag a card title onto another card), so
-        their numbers change. Nothing is hidden or shown: the desktop on screen stays on screen,
-        under its new number."""
+        # Swaps two desktops of one monitor (overview: drag a card title onto another card), so
+        # their numbers change. Nothing is hidden or shown: the desktop on screen stays on screen,
+        # under its new number.
         if self._ended:
             return
         self.sync()
@@ -2132,9 +2133,9 @@ class DesktopManager:
         self._remember_shown(st)
 
     def delete_desktop(self, device: str, local: int) -> None:
-        """Overview trash icon: removes a desktop (desktops are never removed by themselves). Its
-        windows go to the desktop on its left (on its right for the first desktop), so no window
-        is lost or left hidden. A monitor's only desktop cannot be deleted."""
+        # Overview trash icon: removes a desktop (desktops are never removed by themselves). Its
+        # windows go to the desktop on its left (on its right for the first desktop), so no window
+        # is lost or left hidden. A monitor's only desktop cannot be deleted.
         if self._ended:
             return
         self.sync()
@@ -2168,11 +2169,11 @@ class DesktopManager:
         self._remember_shown(st)
 
     def _move_to_main_display(self, h: int, from_work, screens) -> None:
-        """A window of an unplugged display: onto the main display, at the same relative position
-        (same size), in the same state (normal, maximized, minimized). Done through the
-        window placement, so a minimized window also comes back on the main display. Windows that
-        Windows itself already moved somewhere are taken from where they are now. Not responding:
-        left alone (changing its placement would block)."""
+        # A window of an unplugged display: onto the main display, at the same relative position
+        # (same size), in the same state (normal, maximized, minimized). Done through the
+        # window placement, so a minimized window also comes back on the main display. Windows that
+        # Windows itself already moved somewhere are taken from where they are now. Not responding:
+        # left alone (changing its placement would block).
         w = self._win
         main_px = N.pick_screen(screens)  # (this thread's per-monitor coordinates, like from_work)
         if main_px is None or not w.is_window(h) or w.is_hung(h):
@@ -2219,10 +2220,10 @@ class DesktopManager:
 
     @staticmethod
     def _to_window_units(rect, main_px, main_local):
-        """A rectangle in this thread's per-monitor coordinates, in a window's own coordinates,
-        given the main display's bounds in both (Windows scales a DPI-unaware or system-aware
-        window's view of the whole desktop by one factor; for per-monitor-aware windows the two
-        are the same and this changes nothing)."""
+        # A rectangle in this thread's per-monitor coordinates, in a window's own coordinates,
+        # given the main display's bounds in both (Windows scales a DPI-unaware or system-aware
+        # window's view of the whole desktop by one factor; for per-monitor-aware windows the two
+        # are the same and this changes nothing).
         sx = (main_local[2] - main_local[0]) / (main_px[2] - main_px[0]) if main_px[2] > main_px[0] else 1.0
         sy = (main_local[3] - main_local[1]) / (main_px[3] - main_px[1]) if main_px[3] > main_px[1] else 1.0
 
@@ -2235,11 +2236,11 @@ class DesktopManager:
         return x(rect[0]), y(rect[1]), x(rect[2]), y(rect[3])
 
     def _workspace_shift(self, h: int, screens) -> tuple[int, int]:
-        """A window's placement (Get/SetWindowPlacement) is in workspace coordinates unless it is a
-        tool window: screen coordinates measured from the top-left of the main display's work area,
-        which is not the screen origin when something is docked at the main display's top or left.
-        Returns what to add to a placement for screen coordinates (`screens` read in the same DPI
-        context as the placement)."""
+        # A window's placement (Get/SetWindowPlacement) is in workspace coordinates unless it is a
+        # tool window: screen coordinates measured from the top-left of the main display's work area,
+        # which is not the screen origin when something is docked at the main display's top or left.
+        # Returns what to add to a placement for screen coordinates (`screens` read in the same DPI
+        # context as the placement).
         if self._win.get_exstyle(h) & N.WS_EX_TOOLWINDOW:
             return 0, 0
         main = next((s for s in screens if s.primary), None)
@@ -2251,8 +2252,8 @@ class DesktopManager:
 
     @staticmethod
     def _fit(rect, src_work, dst_work) -> tuple[int, int, int, int]:
-        """`rect` moved from one work area to another: same relative position, inside the target as
-        far as it fits; its size never changes (DisplayDesktop never resizes windows)."""
+        # `rect` moved from one work area to another: same relative position, inside the target as
+        # far as it fits; its size never changes (DisplayDesktop never resizes windows).
         sl, stp, sr, sb = src_work
         dl, dt, dr, db = dst_work
         sw_, sh_, dw_, dh_ = sr - sl, sb - stp, dr - dl, db - dt
@@ -2264,8 +2265,8 @@ class DesktopManager:
         return x, y, x + width, y + height
 
     def _reposition_window(self, h: int, src_device: str, dst_device: str) -> None:
-        """Moves a window and its floating windows (palettes, Find dialogs: hidden and shown with it)
-        to the target monitor (_reposition_one each)."""
+        # Moves a window and its floating windows (palettes, Find dialogs: hidden and shown with it)
+        # to the target monitor (_reposition_one each).
         floating = list(self._floating_hidden.get(h, ()))
         if self._win.is_window_visible(h):
             floating += self._floating_window_map().get(h, [])
@@ -2275,18 +2276,18 @@ class DesktopManager:
                 self._reposition_one(c, src_device, dst_device)
 
     def _reposition_one(self, h: int, src_device: str, dst_device: str) -> None:
-        """Moves a window to the target monitor: same relative position, same size,
-        same state (normal, maximized, minimized), visible or hidden as it is.
-
-        Done through the window placement, in the window's own DPI coordinates (work areas read in
-        the same context), because
-        - a minimized window's frame is a placeholder (-32000, -32000): only its restored position
-          (rcNormalPosition) says where it goes when restored;
-        - a hidden window must stay hidden: show commands (restore, maximize) would show and
-          activate a window of a desktop that is not on screen. A placement with SW_HIDE moves it
-          without showing it; a maximized one keeps its maximized state, and its maximized frame is
-          moved onto the target too (same border insets), so it shows maximized there later.
-        Not responding: only its frame is moved, asynchronously (a placement would wait on it)."""
+        # Moves a window to the target monitor: same relative position, same size,
+        # same state (normal, maximized, minimized), visible or hidden as it is.
+        #
+        # Done through the window placement, in the window's own DPI coordinates (work areas read in
+        # the same context), because
+        # - a minimized window's frame is a placeholder (-32000, -32000): only its restored position
+        #   (rcNormalPosition) says where it goes when restored;
+        # - a hidden window must stay hidden: show commands (restore, maximize) would show and
+        #   activate a window of a desktop that is not on screen. A placement with SW_HIDE moves it
+        #   without showing it; a maximized one keeps its maximized state, and its maximized frame is
+        #   moved onto the target too (same border insets), so it shows maximized there later.
+        # Not responding: only its frame is moved, asynchronously (a placement would wait on it).
         w = self._win
         if not w.is_window(h):
             return
@@ -2323,7 +2324,7 @@ class DesktopManager:
                 self._move_maximized_frame(h, frame, src.work, dst.work)
 
     def _frame_onto(self, h: int, device: str) -> None:
-        """A hidden maximized window's frame onto the given monitor, if it is on another one."""
+        # A hidden maximized window's frame onto the given monitor, if it is on another one.
         w = self._win
         with w.in_window_dpi_context(h):
             scr = {s.device: s for s in w.screens()}
@@ -2338,9 +2339,9 @@ class DesktopManager:
                 self._move_maximized_frame(h, frame, src.work, dst.work)
 
     def _move_maximized_frame(self, h: int, frame, src_work, dst_work) -> None:
-        """A hidden maximized window's frame onto another work area (a placement with SW_HIDE moves
-        only its restored position): it then shows maximized there. The frame overhangs the work
-        area by its (invisible) borders: that overhang is kept."""
+        # A hidden maximized window's frame onto another work area (a placement with SW_HIDE moves
+        # only its restored position): it then shows maximized there. The frame overhangs the work
+        # area by its (invisible) borders: that overhang is kept.
         sl, stp, sr, sb = src_work
         dl, dt, dr, db = dst_work
         li, ti, ri, bi = (min(max(v, 0), 64) for v in
@@ -2351,10 +2352,10 @@ class DesktopManager:
     # ------------------------------------------------------------ tray actions
 
     def clear_desktops(self, every_setup: bool = False) -> None:
-        """Tray "Clear Desktops": shows every window we hid, merges each monitor's desktops into one,
-        and forgets the saved desktops of the displays attached now (other display setups' saves are
-        kept; places and shown desktops are per setup too: this setup's are recorded anew).
-        `every_setup` (Clear All): every display setup's save, places, desktops and shown desktops too."""
+        # Tray "Clear Desktops": shows every window we hid, merges each monitor's desktops into one,
+        # and forgets the saved desktops of the displays attached now (other display setups' saves are
+        # kept; places and shown desktops are per setup too: this setup's are recorded anew).
+        # `every_setup` (Clear All): every display setup's save, places, desktops and shown desktops too.
         if self._ended:
             return
         children = {c for m, cs in self._floating_hidden.items() if m in self._hidden for c in cs}
@@ -2381,9 +2382,9 @@ class DesktopManager:
         self.sync()  # also removes the crash journal
 
     def load_desktops(self) -> int:
-        """Tray "Load": re-applies the saved desktops now. Nothing is forgotten, and the
-        last shown desktops (showing.json) are not changed. Returns 0, or (nothing done) the
-        layout.WindowLayout.read_problem() code while the save can't be read."""
+        # Tray "Load": re-applies the saved desktops now. Nothing is forgotten, and the
+        # last shown desktops (showing.json) are not changed. Returns 0, or (nothing done) the
+        # layout.WindowLayout.read_problem() code while the save can't be read.
         if self._ended:
             return 0
         problem = self._layout.read_problem()
@@ -2414,12 +2415,12 @@ class DesktopManager:
         return 0
 
     def snapshot(self, defer: bool = False) -> None:
-        """One last record of every window's monitor, desktop and position, and of every desktop,
-        taken when DisplayDesktop ends, before the hidden windows are shown: the next start puts
-        all of it back. After end() it does nothing: the windows are restored by then, and
-        recording them would overwrite the real last snapshot. `defer` (exit): only taken now,
-        written by write_snapshot once every window is shown (a dead network folder can't hold them
-        up)."""
+        # One last record of every window's monitor, desktop and position, and of every desktop,
+        # taken when DisplayDesktop ends, before the hidden windows are shown: the next start puts
+        # all of it back. After end() it does nothing: the windows are restored by then, and
+        # recording them would overwrite the real last snapshot. `defer` (exit): only taken now,
+        # written by write_snapshot once every window is shown (a dead network folder can't hold them
+        # up).
         if self._ended:
             return
         self._places_signature = None
@@ -2435,15 +2436,15 @@ class DesktopManager:
         self._places.quit = True
 
     def write_snapshot(self) -> None:
-        """Writes the snapshot taken with defer=True (after end(): the windows are shown by then)."""
+        # Writes the snapshot taken with defer=True (after end(): the windows are shown by then).
         self._places.write_deferred()
 
     def relocate(self, directory: str) -> bool:
-        """The data folder moved (Settings > Settings Folder; datafolder.move_to has put the files
-        there): every file is read and written there from now on. The saved desktops are taken from
-        that folder when it has them (the user chose its data, or they were just copied there);
-        everything else this run knows (the journal of hidden windows, places, the shown desktops)
-        is written there now: the old folder may not have been readable."""
+        # The data folder moved (Settings > Settings Folder; datafolder.move_to has put the files
+        # there): every file is read and written there from now on. The saved desktops are taken from
+        # that folder when it has them (the user chose its data, or they were just copied there);
+        # everything else this run knows (the journal of hidden windows, places, the shown desktops)
+        # is written there now: the old folder may not have been readable.
         old = self._state_file
         self._state_file = os.path.join(directory, JOURNAL_FILE)
         moved = not datafolder.same(old, self._state_file)
@@ -2492,17 +2493,17 @@ class DesktopManager:
     # ------------------------------------------------------------ hidden windows, by hand
 
     def hidden_windows(self) -> list[int]:
-        """Hidden windows the user may want back (Restore Hidden Windows): top-level, titled, not
-        DisplayDesktop's own, not cloaked, not the shell's, and not on one of our desktops (those
-        come back with their desktop). Windows hidden by a run that crashed with an unreadable
-        journal are among them, but so are windows that apps keep hidden: the user chooses."""
+        # Hidden windows the user may want back (Restore Hidden Windows): top-level, titled, not
+        # DisplayDesktop's own, not cloaked, not the shell's, and not on one of our desktops (those
+        # come back with their desktop). Windows hidden by a run that crashed with an unreadable
+        # journal are among them, but so are windows that apps keep hidden: the user chooses.
         ours = {h for st in self._monitors.values() for s in st.desktops for h in s} | set(self._hidden)
         return hidden_windows(self._win, ours - self._refused_overdue(), self._own_pid)
 
     def restore_windows(self, windows: list[int]) -> int:
-        """Shows the chosen hidden windows and puts them on desktop 1 of their monitor (that desktop
-        is shown, so they are on screen). Returns how many were shown (closed or not responding
-        ones are skipped)."""
+        # Shows the chosen hidden windows and puts them on desktop 1 of their monitor (that desktop
+        # is shown, so they are on screen). Returns how many were shown (closed or not responding
+        # ones are skipped).
         if self._ended:
             return 0
         # (Restore Hidden Windows used: the crash records it was for are dealt with, never reported again)
@@ -2542,8 +2543,8 @@ class DesktopManager:
         return shown
 
     def reread(self) -> None:
-        """Files that could not be read are read again now (an encryption key typed only now: the
-        caller clears the read schedule, so crash journals waiting are read at the next sync)."""
+        # Files that could not be read are read again now (an encryption key typed only now: the
+        # caller clears the read schedule, so crash journals waiting are read at the next sync).
         if self._layout._unread:
             self._layout.retry_read()
         if self._places._unread:
@@ -2552,10 +2553,10 @@ class DesktopManager:
             self._last_shown._read()
 
     def end(self) -> None:
-        """The app ends (exit, --quit, sign-out, crash, failed start): shows every window we hid
-        (restore_all), then refuses every later change, so nothing that still runs before the
-        process is gone (a timer, a shortcut key, an error message's message loop) can hide a window
-        again or record the restored windows over the last snapshot."""
+        # The app ends (exit, --quit, sign-out, crash, failed start): shows every window we hid
+        # (restore_all), then refuses every later change, so nothing that still runs before the
+        # process is gone (a timer, a shortcut key, an error message's message loop) can hide a window
+        # again or record the restored windows over the last snapshot.
         self._ending = True
         try:
             self.restore_all()
@@ -2579,8 +2580,8 @@ class DesktopManager:
         return self._ended
 
     def restore_all(self) -> None:
-        """Restores all windows we hid (exit, --quit, sign-out, crash). Windows that apps hid
-        themselves stay hidden. Safe to call more than once."""
+        # Restores all windows we hid (exit, --quit, sign-out, crash). Windows that apps hid
+        # themselves stay hidden. Safe to call more than once.
         for st in self._monitors.values():
             st.current = 0
         w = self._win
@@ -2638,13 +2639,13 @@ class DesktopManager:
 
     @staticmethod
     def _reachable(folder: str) -> bool:
-        """At exit: worth touching. A folder paused as gone is known offline without any disk access
-        (probing a dead share waits for the network timeout, and exit must be quick)."""
+        # At exit: worth touching. A folder paused as gone is known offline without any disk access
+        # (probing a dead share waits for the network timeout, and exit must be quick).
         return not paths.paused_as_gone(folder) and not paths.offline(folder)
 
     def _erase_journal(self, path: str) -> bool:
-        """Deletes one of our journals at exit; one that can't be deleted is emptied instead. Returns
-        whether it is gone or empty now."""
+        # Deletes one of our journals at exit; one that can't be deleted is emptied instead. Returns
+        # whether it is gone or empty now.
         try:
             os.remove(path)
         except FileNotFoundError:
@@ -2654,9 +2655,9 @@ class DesktopManager:
         return True
 
     def _empty_journal(self, path: str) -> bool:
-        """A journal that can't be deleted, emptied atomically (temp file, then replace: a kill at
-        shutdown never leaves half a file, which a start would call damaged); also while the folder
-        is paused for a refusal. Returns whether it worked."""
+        # A journal that can't be deleted, emptied atomically (temp file, then replace: a kill at
+        # shutdown never leaves half a file, which a start would call damaged); also while the folder
+        # is paused for a refusal. Returns whether it worked.
         tmp = path + ".tmp"
         try:
             from . import crypto

@@ -1,27 +1,27 @@
-"""Last known places (places.json): which monitor, desktop and position every open window is on,
-recorded automatically whenever that changes, and one last time whenever DisplayDesktop ends (Exit,
-run stop, Windows shutting down, restarting or signing out, an error). Used when DisplayDesktop
-starts: windows that are open then, or that open again within the startup grace time, go back to
-their last known place, and every monitor gets its desktops back (empty ones included).
-
-A window closed while DisplayDesktop runs is not put back from here when it opens again (that is
-reopen.py's, by instance number, from these records). Its record is kept only CLOSED_KEEP_S seconds, because when Windows shuts down
-or restarts, apps close while DisplayDesktop is still running, and those windows must still be
-restored after the restart. "Updated" (refreshed at least every HEARTBEAT_S seconds while running)
-tells at the next start which records were still current when DisplayDesktop stopped.
-
-Several windows of one app (two browser windows on different displays and desktops) each go back
-to their own place: within the same boot (a crash, run restart) the windows still exist, so each
-record also keeps the window's handle and process and a window is matched to its own record first.
-After a reboot the handles are new: then windows are matched by count (layout.WindowLayout.assign):
-an app's first window takes its first window's place, and so on.
-
-Rewritten when windows open, close or change desktop or monitor, and every REFRESH_MS otherwise
-(positions included), but only when something changed; "Updated" at least every HEARTBEAT_S.
-
-Separate from the saved desktops (layout.json, "Save" / "Load"), which this
-never reads or changes. Same matching and window identity as layout.py.
-"""
+# Last known places (places.json): which monitor, desktop and position every open window is on,
+# recorded automatically whenever that changes, and one last time whenever DisplayDesktop ends (Exit,
+# run stop, Windows shutting down, restarting or signing out, an error). Used when DisplayDesktop
+# starts: windows that are open then, or that open again within the startup grace time, go back to
+# their last known place, and every monitor gets its desktops back (empty ones included).
+#
+# A window closed while DisplayDesktop runs is not put back from here when it opens again (that is
+# reopen.py's, by instance number, from these records). Its record is kept only CLOSED_KEEP_S seconds, because when
+# Windows shuts down
+# or restarts, apps close while DisplayDesktop is still running, and those windows must still be
+# restored after the restart. "Updated" (refreshed at least every HEARTBEAT_S seconds while running)
+# tells at the next start which records were still current when DisplayDesktop stopped.
+#
+# Several windows of one app (two browser windows on different displays and desktops) each go back
+# to their own place: within the same boot (a crash, run restart) the windows still exist, so each
+# record also keeps the window's handle and process and a window is matched to its own record first.
+# After a reboot the handles are new: then windows are matched by count (layout.WindowLayout.assign):
+# an app's first window takes its first window's place, and so on.
+#
+# Rewritten when windows open, close or change desktop or monitor, and every REFRESH_MS otherwise
+# (positions included), but only when something changed; "Updated" at least every HEARTBEAT_S.
+#
+# Separate from the saved desktops (layout.json, "Save" / "Load"), which this
+# never reads or changes. Same matching and window identity as layout.py.
 from __future__ import annotations
 
 import time
@@ -38,13 +38,13 @@ BOOT_TOLERANCE_S = 30
 
 
 def same_boot(uptime_ms, written_s, win) -> bool:
-    """Whether a file written at uptime `uptime_ms` (and wall time `written_s`) comes from the
-    Windows session running now: window handles and process ids only mean something within one
-    boot. The uptime must not be ahead of now, and the boot moment (wall time minus uptime) must
-    match now's within BOOT_TOLERANCE_S; an uptime check alone accepts an older boot whenever the
-    app starts later in the new boot than the file was written in the old one. Without the wall
-    time (older files) only the uptime is checked. A wrong "no" is harmless: windows are then
-    matched by program and count instead of by handle."""
+    # Whether a file written at uptime `uptime_ms` (and wall time `written_s`) comes from the
+    # Windows session running now: window handles and process ids only mean something within one
+    # boot. The uptime must not be ahead of now, and the boot moment (wall time minus uptime) must
+    # match now's within BOOT_TOLERANCE_S; an uptime check alone accepts an older boot whenever the
+    # app starts later in the new boot than the file was written in the old one. Without the wall
+    # time (older files) only the uptime is checked. A wrong "no" is harmless: windows are then
+    # matched by program and count instead of by handle.
     if not (isinstance(uptime_ms, int) and not isinstance(uptime_ms, bool)):
         return False
     now_tick = win.tick_count64()
@@ -159,8 +159,8 @@ class WindowPlaces(WindowLayout):
         return [e for e in self._entries if e.Setup == setup and id(e) in pending]
 
     def assign_setup(self, windows: list[int]) -> list[tuple[int, Entry]]:
-        """Displays attached or detached: the open windows matched to the places recorded for the
-        setup in use (its own window first, as at a start)."""
+        # Displays attached or detached: the open windows matched to the places recorded for the
+        # setup in use (its own window first, as at a start).
         self._whole_setup = True
         try:
             return self.assign(windows)
@@ -190,7 +190,7 @@ class WindowPlaces(WindowLayout):
         return result
 
     def _command_of(self, pid: int) -> str:
-        """The command line that started the process (Auto-Restore Applications), read once per process."""
+        # The command line that started the process (Auto-Restore Applications), read once per process.
         if not pid:
             return ""
         key = (pid, self._win.process_started(pid))  # (a pid can be used again; with its start time, never)
@@ -202,7 +202,7 @@ class WindowPlaces(WindowLayout):
         return cmd
 
     def _app_of(self, h: int) -> str:
-        """The window's packaged app id (Store apps, packaged programs), read once per window."""
+        # The window's packaged app id (Store apps, packaged programs), read once per window.
         app = self._app_cache.get(h)
         if app is None:
             if len(self._app_cache) >= 1024:
@@ -214,11 +214,12 @@ class WindowPlaces(WindowLayout):
         return app
 
     def apps_to_restart(self, only=None) -> list[tuple[str, str, str]]:
-        """After a Windows restart: (program, command line, packaged app id) of each app that had
-        windows when it was last recorded, once per process (a packaged app: once per app; waiting_for says how many windows). The
-        apps of the displays attached then ("Displays"), whatever is attached now (a monitor still
-        waking up, other Remote Desktop displays); a file without it: the setup in use. `only`: ids of
-        the places to look at (resume_last_setup's: the apps of the displays back)."""
+        # After a Windows restart: (program, command line, packaged app id) of each app that had
+        # windows when it was last recorded, once per process (a packaged app: once per app; waiting_for says how many
+        # windows). The
+        # apps of the displays attached then ("Displays"), whatever is attached now (a monitor still
+        # waking up, other Remote Desktop displays); a file without it: the setup in use. `only`: ids of
+        # the places to look at (resume_last_setup's: the apps of the displays back).
         if not self.last_boot or self.was_quit:
             return []  # (quit before Windows ended the session: the apps closed after it stay closed)
         out, seen = [], set()
@@ -246,14 +247,14 @@ class WindowPlaces(WindowLayout):
         return sum(1 for e in self._waiting() if cmds.get(id(e), ("", 0, ""))[2] == app)
 
     def desktop_count(self, display: str) -> int:
-        """How many desktops the display had last time in the setup in use (0 if unknown): empty
-        desktops are only ever removed by the user, so they come back too."""
+        # How many desktops the display had last time in the setup in use (0 if unknown): empty
+        # desktops are only ever removed by the user, so they come back too.
         return self._counts.get(self._setup, {}).get(display, 0)
 
     def record(self, windows: list[Place], keep_pending: bool, counts: dict[str, int]) -> None:
-        """Records where the given windows are now. Kept as well: windows left out that are still
-        open (waiting for their monitor), windows closed in the last CLOSED_KEEP_S seconds, and
-        (keep_pending, during the startup grace time) places of the last session not taken yet."""
+        # Records where the given windows are now. Kept as well: windows left out that are still
+        # open (waiting for their monitor), windows closed in the last CLOSED_KEEP_S seconds, and
+        # (keep_pending, during the startup grace time) places of the last session not taken yet.
         now = self._clock()
         w = self._win
         anew = {p.window for p in windows}
@@ -297,7 +298,7 @@ class WindowPlaces(WindowLayout):
         self._write_places(now, force=False)
 
     def heartbeat(self) -> None:
-        """Called on every sync: refreshes "Updated" (and forgets closed windows) now and then."""
+        # Called on every sync: refreshes "Updated" (and forgets closed windows) now and then.
         now = self._clock()
         if now - self._last_write >= HEARTBEAT_S:
             self._entries = [e for e in self._entries
@@ -378,8 +379,8 @@ class WindowPlaces(WindowLayout):
             self._last_payload = payload  # (only once written: a failed write is tried again)
 
     def relocate(self, directory: str) -> None:
-        """The data folder moved. Places this run never managed to read stay unread there (the move
-        copied that file): read and merged before the first write, never written over."""
+        # The data folder moved. Places this run never managed to read stay unread there (the move
+        # copied that file): read and merged before the first write, never written over.
         from . import datafolder
         was_unread = self._unread
         super().relocate(directory)
@@ -387,8 +388,8 @@ class WindowPlaces(WindowLayout):
         self._unread = was_unread and not datafolder.kept_new
 
     def defer_writes(self) -> None:
-        """Records keep only memory up to date until write_deferred (the last snapshot at exit: its
-        disk write waits until every hidden window is shown, a dead share can't hold them up)."""
+        # Records keep only memory up to date until write_deferred (the last snapshot at exit: its
+        # disk write waits until every hidden window is shown, a dead share can't hold them up).
         self._defer = True
 
     def write_deferred(self) -> None:
@@ -398,7 +399,7 @@ class WindowPlaces(WindowLayout):
             self._write_places(when)
 
     def take_late_read(self) -> bool:
-        """Once: the file was read late (it could not be read at start) and its places apply."""
+        # Once: the file was read late (it could not be read at start) and its places apply.
         late, self.late_read = self.late_read, False
         return late
 
@@ -417,7 +418,7 @@ class WindowPlaces(WindowLayout):
         self.write_next()
 
     def write_next(self) -> None:
-        """The next record is written even if nothing changed (a new folder, the last snapshot)."""
+        # The next record is written even if nothing changed (a new folder, the last snapshot).
         self._last_payload = None
         self._forced = True
 

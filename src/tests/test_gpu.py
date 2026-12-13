@@ -1,6 +1,6 @@
-"""gpu.py (DirectComposition layers for the slide): which GPU (the one driving each monitor), device life
-cycle, layers on a hidden window (nothing is shown), the screen capture, the off switch and failures.
-On-screen pixels are checked in live_ui.py."""
+# gpu.py (DirectComposition layers for the slide): which GPU (the one driving each monitor), device life
+# cycle, layers on a hidden window (nothing is shown), the screen capture, the off switch and failures.
+# On-screen pixels are checked in live_ui.py.
 from __future__ import annotations
 
 import unittest
@@ -37,14 +37,14 @@ def free(p) -> None:
 
 
 def _primary() -> str | None:
-    """The monitor at the screen's origin (where the hidden test windows are)."""
+    # The monitor at the screen's origin (where the hidden test windows are).
     return N.monitor_device_of_window(0) if N.screens() else None
 
 
 @unittest.skipUnless(gpu.available(), "no GPU / DirectComposition on this machine")
 class Layers(unittest.TestCase):
-    """(A monitor's GPU devices are kept from test to test: making them takes ~0.1 s. Tests that need
-    new ones reset them themselves.)"""
+    # (A monitor's GPU devices are kept from test to test: making them takes ~0.1 s. Tests that need
+    # new ones reset them themselves.)
 
     @classmethod
     def tearDownClass(cls):
@@ -94,7 +94,7 @@ class Layers(unittest.TestCase):
         self.assertIsNot(gpu.devices_for(self.mon), before)
 
     def second_window(self) -> int:
-        """Another hidden window (each slide has its own; a window takes one GPU target only)."""
+        # Another hidden window (each slide has its own; a window takes one GPU target only).
         other = Hidden()
         other.create("DisplayDesktop.GpuTest", N.WS_EX_TOOLWINDOW, N.WS_POPUP, 0, 0, 64, 32)
         self.addCleanup(other.destroy)
@@ -138,7 +138,7 @@ class Layers(unittest.TestCase):
 
 
 class MonitorGpu(unittest.TestCase):
-    """Which GPU: always the one that drives the monitor (no setting); one device per GPU."""
+    # Which GPU: always the one that drives the monitor (no setting); one device per GPU.
     big, other = A("Big", "b", 2), A("Other", "o", 3)
 
     def setUp(self):
@@ -220,8 +220,8 @@ class MonitorGpu(unittest.TestCase):
 
 
 class ScreenCapture(unittest.TestCase):
-    """The GPU capture of a monitor (Desktop Duplication): only with the GPU on; a failure is not tried
-    again for a while; a settings or display change closes them all."""
+    # The GPU capture of a monitor (Desktop Duplication): only with the GPU on; a failure is not tried
+    # again for a while; a settings or display change closes them all.
 
     def setUp(self):
         self.addCleanup(gpu.drop_captures)
@@ -314,7 +314,7 @@ def fake_desc(name, ven, dev, luid, dedicated_mb=8192, flags=0, sub=0x1234, rev=
 
 
 class Listing(unittest.TestCase):
-    """adapters() on made-up DXGI/kernel answers (no real GPU involved)."""
+    # adapters() on made-up DXGI/kernel answers (no real GPU involved).
     RENDER, SOFT, INDIRECT = gpu._KMT_RENDER, gpu._KMT_SOFTWARE, gpu._KMT_INDIRECT
 
     def run_with(self, descs, kernel):

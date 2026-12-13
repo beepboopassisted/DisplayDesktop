@@ -1,29 +1,28 @@
-"""GPU layers for the slide animation (DirectComposition, built into Windows 8+; ctypes, no packages).
-
-Without it, every animation frame copies the old and the new desktop picture into the overlay window
-(two full-monitor BitBlts per frame on the CPU). With it, each
-picture is copied to the GPU once (a composition surface) and a frame only moves the pictures
-(IDCompositionVisual::SetOffsetX + Commit: microseconds of CPU). The pictures are put on the window by
-the compositor (DWM), above the window's own content, and they follow its display affinity, so a
-window left out of screen captures also leaves its GPU pictures out.
-
-Which GPU: always the one that drives the monitor being animated (`gpu_of`: the DXGI adapter whose
-output is that monitor). One D3D11 + DirectComposition device per GPU (`devices_for`, made on first
-use), shared by that GPU's overlays and captures. The GPUs are the DXGI adapters that the kernel lists
-as able to render: software renderers and indirect/virtual display adapters are left out (a monitor
-on one of those: the CPU draws). If anything fails (no GPU driver, device lost), callers fall back to
-the CPU drawing, and that GPU's devices are dropped so a later animation tries again.
-`ENABLED = False` forces the CPU drawing: the "Use GPU Acceleration" setting (`set_enabled`), and tests.
-
-The screen on the GPU (Capture, Desktop Duplication): each monitor's picture is taken on its GPU,
-with no copy through memory (a 4K screenshot through memory takes ~50 ms; a frame here ~0.1 ms). The
-slide's old desktop is the latest frame and its new desktop is refreshed every frame while it slides.
-Kept open between slides (warm_captures: at start, when the setting turns on; after a display change
-or a lost capture, warm_due reopens them one per sync tick while idle).
-
-Vtable slots were checked on screen: IDCompositionVisual::SetOffsetX(float) is slot 4; slot 3 is
-the IDCompositionAnimation overload (MSVC orders overloads in reverse).
-"""
+# GPU layers for the slide animation (DirectComposition, built into Windows 8+; ctypes, no packages).
+#
+# Without it, every animation frame copies the old and the new desktop picture into the overlay window
+# (two full-monitor BitBlts per frame on the CPU). With it, each
+# picture is copied to the GPU once (a composition surface) and a frame only moves the pictures
+# (IDCompositionVisual::SetOffsetX + Commit: microseconds of CPU). The pictures are put on the window by
+# the compositor (DWM), above the window's own content, and they follow its display affinity, so a
+# window left out of screen captures also leaves its GPU pictures out.
+#
+# Which GPU: always the one that drives the monitor being animated (`gpu_of`: the DXGI adapter whose
+# output is that monitor). One D3D11 + DirectComposition device per GPU (`devices_for`, made on first
+# use), shared by that GPU's overlays and captures. The GPUs are the DXGI adapters that the kernel lists
+# as able to render: software renderers and indirect/virtual display adapters are left out (a monitor
+# on one of those: the CPU draws). If anything fails (no GPU driver, device lost), callers fall back to
+# the CPU drawing, and that GPU's devices are dropped so a later animation tries again.
+# `ENABLED = False` forces the CPU drawing: the "Use GPU Acceleration" setting (`set_enabled`), and tests.
+#
+# The screen on the GPU (Capture, Desktop Duplication): each monitor's picture is taken on its GPU,
+# with no copy through memory (a 4K screenshot through memory takes ~50 ms; a frame here ~0.1 ms). The
+# slide's old desktop is the latest frame and its new desktop is refreshed every frame while it slides.
+# Kept open between slides (warm_captures: at start, when the setting turns on; after a display change
+# or a lost capture, warm_due reopens them one per sync tick while idle).
+#
+# Vtable slots were checked on screen: IDCompositionVisual::SetOffsetX(float) is slot 4; slot 3 is
+# the IDCompositionAnimation overload (MSVC orders overloads in reverse).
 from __future__ import annotations
 
 import ctypes
@@ -118,8 +117,8 @@ class _KMT_CLOSEADAPTER(Structure):
 
 
 def _optional(dll, name: str, restype, *argtypes):
-    """A DLL function, or None if it (or the DLL: a System32 file name, else a loaded one) is missing.
-    (One DLL object per DLL: each costs a function-pointer class.)"""
+    # A DLL function, or None if it (or the DLL: a System32 file name, else a loaded one) is missing.
+    # (One DLL object per DLL: each costs a function-pointer class.)
     try:
         return N._f(N._load(dll) if isinstance(dll, str) else dll, name, restype, *argtypes)
     except (OSError, AttributeError):
@@ -148,7 +147,7 @@ Adapter = namedtuple("Adapter", "name key luid")
 
 
 def _kernel_types() -> dict[int, int] | None:
-    """LUID -> kernel adapter type flags (None if the kernel can't be asked)."""
+    # LUID -> kernel adapter type flags (None if the kernel can't be asked).
     _KMTEnumAdapters2, _KMTQueryAdapterInfo, _KMTCloseAdapter = _kmt()
     if not (_KMTEnumAdapters2 and _KMTQueryAdapterInfo and _KMTCloseAdapter):
         return None
@@ -179,7 +178,7 @@ def _factory() -> c_void_p:
 
 
 def _each_adapter(factory: c_void_p):
-    """(IDXGIAdapter1, DXGI_ADAPTER_DESC1) for every DXGI adapter; the caller releases the adapter."""
+    # (IDXGIAdapter1, DXGI_ADAPTER_DESC1) for every DXGI adapter; the caller releases the adapter.
     i = 0
     while True:
         a = c_void_p()
@@ -199,7 +198,7 @@ def _each_adapter(factory: c_void_p):
 
 
 def adapters() -> list[Adapter]:
-    """The GPUs that can draw (in Windows' order). Empty if none or DXGI is missing."""
+    # The GPUs that can draw (in Windows' order). Empty if none or DXGI is missing.
     try:
         factory = _factory()
     except OSError:
@@ -228,8 +227,8 @@ def adapters() -> list[Adapter]:
 
 
 def _outputs_of(adapter: c_void_p):
-    """(IDXGIOutput, DXGI_OUTPUT_DESC) of each output (monitor) an adapter drives; the caller
-    releases each output."""
+    # (IDXGIOutput, DXGI_OUTPUT_DESC) of each output (monitor) an adapter drives; the caller
+    # releases each output.
     i = 0
     while True:
         o = c_void_p()
@@ -247,7 +246,7 @@ def _outputs_of(adapter: c_void_p):
 
 
 def _monitor_gpus() -> dict[str, int]:
-    """Monitor device name (lower case) -> the LUID of the GPU that drives it."""
+    # Monitor device name (lower case) -> the LUID of the GPU that drives it.
     out: dict[str, int] = {}
     try:
         factory = _factory()
@@ -270,7 +269,7 @@ _gpu_of: dict[str, Adapter | None] = {}  # monitor -> the GPU that drives it (fo
 
 
 def gpu_of(device_name: str) -> Adapter | None:
-    """The GPU that drives a monitor (None: none that can draw, e.g. a virtual display: the CPU)."""
+    # The GPU that drives a monitor (None: none that can draw, e.g. a virtual display: the CPU).
     key = device_name.lower()
     if key not in _gpu_of:
         luid = _monitor_gpus().get(key)
@@ -279,8 +278,8 @@ def gpu_of(device_name: str) -> Adapter | None:
 
 
 def _call(obj: c_void_p, slot: int, *args: tuple) -> int:
-    """COM method `slot` of `obj` with (ctype, value) args; raises OSError on a failed HRESULT, and on
-    an object already released (NULL: a GPU failure for the caller, never an app error)."""
+    # COM method `slot` of `obj` with (ctype, value) args; raises OSError on a failed HRESULT, and on
+    # an object already released (NULL: a GPU failure for the caller, never an app error).
     if not obj:
         raise OSError(f"GPU object released (slot {slot})")
     vtbl = ctypes.cast(obj, POINTER(POINTER(c_void_p)))[0]
@@ -291,7 +290,7 @@ def _call(obj: c_void_p, slot: int, *args: tuple) -> int:
 
 
 def _vcall(obj: c_void_p, slot: int, restype, *args: tuple):
-    """A COM method that returns no HRESULT (void, or a plain value). OSError on a released object."""
+    # A COM method that returns no HRESULT (void, or a plain value). OSError on a released object.
     if not obj:
         raise OSError(f"GPU object released (slot {slot})")
     vtbl = ctypes.cast(obj, POINTER(POINTER(c_void_p)))[0]
@@ -305,9 +304,9 @@ def _release(obj: c_void_p) -> None:
 
 
 class _Devices:
-    """The D3D11 + DirectComposition devices on one GPU. Layers made on it keep it alive: retire()
-    (when it stops being the shared device) closes it only once its last layer is closed, so a
-    slide still running on it never uses a released device."""
+    # The D3D11 + DirectComposition devices on one GPU. Layers made on it keep it alive: retire()
+    # (when it stops being the shared device) closes it only once its last layer is closed, so a
+    # slide still running on it never uses a released device.
 
     def __init__(self, gpu: Adapter):
         self.gpu = gpu
@@ -359,9 +358,9 @@ _failed_at: dict[int, float] = {}  # GPU LUID -> time.monotonic() of its last fa
 
 
 def devices_for(device_name: str) -> _Devices | None:
-    """The devices on the GPU that drives a monitor, made on first use (None: the GPU is off, the
-    monitor has no GPU of its own, or that GPU failed less than RETRY_AFTER_S ago: the CPU draws, with
-    no new try between a switch's screenshot and hiding the windows)."""
+    # The devices on the GPU that drives a monitor, made on first use (None: the GPU is off, the
+    # monitor has no GPU of its own, or that GPU failed less than RETRY_AFTER_S ago: the CPU draws, with
+    # no new try between a switch's screenshot and hiding the windows).
     if not ENABLED or _D3D11CreateDevice is None:
         return None
     gpu = gpu_of(device_name)
@@ -382,21 +381,21 @@ def devices_for(device_name: str) -> _Devices | None:
 
 
 def available(device_name: str | None = None) -> bool:
-    """True if animations on that monitor (None: on any monitor) can use the GPU."""
+    # True if animations on that monitor (None: on any monitor) can use the GPU.
     names = [device_name] if device_name is not None else [s.device for s in N.screens()]
     return any(devices_for(n) is not None for n in names)
 
 
 def describe() -> str:
-    """Where the animations run, for the log: each GPU used by a monitor, or the CPU."""
+    # Where the animations run, for the log: each GPU used by a monitor, or the CPU.
     used = list(dict.fromkeys(d.gpu.name for d in (devices_for(s.device) for s in N.screens()) if d))
     return ("the GPU " + ", ".join(used)) if used else "the CPU"
 
 
 def set_enabled(on: bool) -> bool:
-    """The "Use GPU Acceleration" setting. Off: every GPU device is released and animations draw on
-    the CPU. On: each monitor's GPU devices and capture are made now (never during the first slide).
-    Returns whether animations now run on a GPU."""
+    # The "Use GPU Acceleration" setting. Off: every GPU device is released and animations draw on
+    # the CPU. On: each monitor's GPU devices and capture are made now (never during the first slide).
+    # Returns whether animations now run on a GPU.
     global ENABLED
     ENABLED = bool(on)
     if not ENABLED:
@@ -408,17 +407,17 @@ def set_enabled(on: bool) -> bool:
 
 
 def layer_failed(device: "_Devices | None") -> None:
-    """A slide could not put its pictures on that GPU (making its layer failed): its devices are let
-    go and that GPU is not tried again for RETRY_AFTER_S."""
+    # A slide could not put its pictures on that GPU (making its layer failed): its devices are let
+    # go and that GPU is not tried again for RETRY_AFTER_S.
     if device is not None:
         _failed_at[device.gpu.luid] = time.monotonic()
         reset(device)
 
 
 def reset(device: "_Devices | None" = None) -> None:
-    """Stops using GPU devices (after a failure: only `device`, if it is still the one in use for its
-    GPU; a settings or display change: all, with every capture). A device is closed once no layer or
-    capture uses it any more."""
+    # Stops using GPU devices (after a failure: only `device`, if it is still the one in use for its
+    # GPU; a settings or display change: all, with every capture). A device is closed once no layer or
+    # capture uses it any more.
     if device is None:
         drop_captures()
         for old in list(_devices.values()):
@@ -431,12 +430,12 @@ def reset(device: "_Devices | None" = None) -> None:
 
 
 class Layer:
-    """GPU pictures on top of one window. Each picture is a (dc, width, height) GDI source, copied to
-    a composition surface once; set_offsets moves them; commit hands the frame to the compositor."""
+    # GPU pictures on top of one window. Each picture is a (dc, width, height) GDI source, copied to
+    # a composition surface once; set_offsets moves them; commit hands the frame to the compositor.
 
     def __init__(self, hwnd: int, devices: "_Devices | None" = None):
-        """`devices`: a GPU's (a Capture's: its pictures are textures there); else those of the GPU that
-        drives the window's monitor."""
+        # `devices`: a GPU's (a Capture's: its pictures are textures there); else those of the GPU that
+        # drives the window's monitor.
         if devices is None:
             name = N.monitor_device_of_window(hwnd)
             devices = devices_for(name) if name is not None else None
@@ -458,7 +457,7 @@ class Layer:
             raise
 
     def add(self, src_dc: int, w: int, h: int, x: int = 0) -> int:
-        """Adds a picture (on top of the others) at offset x; returns its index."""
+        # Adds a picture (on top of the others) at offset x; returns its index.
         surface, visual = c_void_p(), c_void_p()
         try:
             _call(self._dev, _DEV_SURFACE, (c_uint, w), (c_uint, h), (c_uint, DXGI_FORMAT_B8G8R8A8_UNORM),
@@ -490,7 +489,7 @@ class Layer:
         return len(self._visuals) - 1
 
     def add_texture(self, texture: c_void_p, w: int, h: int, x: int = 0) -> int:
-        """Adds a picture copied from a texture on this layer's GPU (no CPU copy); returns its index."""
+        # Adds a picture copied from a texture on this layer's GPU (no CPU copy); returns its index.
         surface, visual = c_void_p(), c_void_p()
         try:
             _call(self._dev, _DEV_SURFACE, (c_uint, w), (c_uint, h), (c_uint, DXGI_FORMAT_B8G8R8A8_UNORM),
@@ -509,7 +508,7 @@ class Layer:
         return len(self._visuals) - 1
 
     def set_texture(self, index: int, texture: c_void_p) -> None:
-        """A picture's content again, from a texture (a live picture updated during the slide)."""
+        # A picture's content again, from a texture (a live picture updated during the slide).
         self._fill(self._surfaces[index], texture)
 
     def _fill(self, surface: c_void_p, texture: c_void_p) -> None:
@@ -531,7 +530,7 @@ class Layer:
             _call(visual, _VIS_OFFSETX, (c_float, float(x)))
 
     def commit(self, wait: bool = False) -> None:
-        """Hands the changes to the compositor; wait=True blocks until it has taken them."""
+        # Hands the changes to the compositor; wait=True blocks until it has taken them.
         _call(self._dev, _DEV_COMMIT)
         if wait:
             _call(self._dev, _DEV_WAIT)
@@ -542,7 +541,7 @@ class Layer:
 
     @property
     def device(self) -> "_Devices | None":
-        """The devices this layer was made on (for reset(device) after a failure)."""
+        # The devices this layer was made on (for reset(device) after a failure).
         return self._owner
 
     def close(self) -> None:
@@ -589,7 +588,7 @@ _QueryPerformanceCounter = N._f(N.kernel32, "QueryPerformanceCounter", c_long, P
 
 
 def qpc() -> int:
-    """Now, in the ticks of a captured frame's present time."""
+    # Now, in the ticks of a captured frame's present time.
     t = ctypes.c_int64()
     _QueryPerformanceCounter(byref(t))
     return t.value
@@ -602,11 +601,11 @@ def _texture_desc(texture: c_void_p) -> _TEXDESC:
 
 
 class Capture:
-    """One monitor's picture, captured on the GPU that drives it (Desktop Duplication): a frame
-    costs no CPU copy (about 0.1 ms, against ~50 ms for a 4K screenshot through memory), and it
-    leaves out windows excluded from capture (the slide layer). `texture` holds the latest frame
-    (`grab`), `present` its present time (qpc ticks). Kept open between slides; anything failing
-    raises OSError (the caller drops it: drop_capture)."""
+    # One monitor's picture, captured on the GPU that drives it (Desktop Duplication): a frame
+    # costs no CPU copy (about 0.1 ms, against ~50 ms for a 4K screenshot through memory), and it
+    # leaves out windows excluded from capture (the slide layer). `texture` holds the latest frame
+    # (`grab`), `present` its present time (qpc ticks). Kept open between slides; anything failing
+    # raises OSError (the caller drops it: drop_capture).
 
     def __init__(self, device_name: str):
         self.device_name = device_name
@@ -639,7 +638,7 @@ class Capture:
 
     @staticmethod
     def _find_output(device_name: str) -> tuple[c_void_p, int]:
-        """The DXGI output showing that monitor (not rotated), and its GPU's LUID."""
+        # The DXGI output showing that monitor (not rotated), and its GPU's LUID.
         factory = _factory()
         try:
             for a, d in _each_adapter(factory):
@@ -656,8 +655,8 @@ class Capture:
         raise OSError("no GPU output shows this monitor (or it is rotated)")
 
     def grab(self, wait_ms: int = 0) -> bool:
-        """Takes the screen's latest frame into `texture`; False if none came (the texture, if any,
-        is still the screen as it is: nothing was drawn since)."""
+        # Takes the screen's latest frame into `texture`; False if none came (the texture, if any,
+        # is still the screen as it is: nothing was drawn since).
         info, res = _FRAMEINFO(), c_void_p()
         hr = _vcall(self._dup, _DUP_ACQUIRE, c_long, (c_uint, wait_ms), (POINTER(_FRAMEINFO), byref(info)),
                     (POINTER(c_void_p), byref(res)))
@@ -687,9 +686,9 @@ class Capture:
             _vcall(self._dup, _DUP_RELEASEFRAME, c_long)
 
     def keep_old(self) -> c_void_p:
-        """The latest frame copied into the capture's one "old desktop" texture (made once, reused by
-        every slide: a texture made per slide would stay allocated until the GPU's queue runs; one
-        slide at a time per monitor). Owned by the capture."""
+        # The latest frame copied into the capture's one "old desktop" texture (made once, reused by
+        # every slide: a texture made per slide would stay allocated until the GPU's queue runs; one
+        # slide at a time per monitor). Owned by the capture.
         if not self._old:
             mine = _TEXDESC(self.w, self.h, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, 1, 0, 0, 0, 0, 0)
             _call(self.devices.d3d, _D3D_CREATETEXTURE2D, (POINTER(_TEXDESC), byref(mine)), (c_void_p, None),
@@ -698,8 +697,8 @@ class Capture:
         return self._old
 
     def to_bitmap(self, texture: c_void_p) -> tuple[int, int, int]:
-        """A texture's picture as a GDI memory bitmap (dc, bitmap, old object), read back through
-        memory: slow, only for drawing on the CPU (a GPU failure in a slide, tests)."""
+        # A texture's picture as a GDI memory bitmap (dc, bitmap, old object), read back through
+        # memory: slow, only for drawing on the CPU (a GPU failure in a slide, tests).
         st = c_void_p()
         desc = _TEXDESC(self.w, self.h, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, 1, 0, D3D11_USAGE_STAGING, 0,
                         D3D11_CPU_ACCESS_READ, 0)
@@ -725,17 +724,17 @@ class Capture:
         return dc, bmp, G.SelectObject(dc, bmp)
 
     def use(self) -> None:
-        """A slide starts using it: never closed under that slide (a display change, a setting)."""
+        # A slide starts using it: never closed under that slide (a display change, a setting).
         self.users += 1
 
     def done(self) -> None:
-        """That slide ended: a capture dropped meanwhile is closed now."""
+        # That slide ended: a capture dropped meanwhile is closed now.
         self.users = max(0, self.users - 1)
         if self.retired and self.users == 0:
             self.close()
 
     def retire(self) -> None:
-        """No longer handed out: closed now, or when the last slide using it ends."""
+        # No longer handed out: closed now, or when the last slide using it ends.
         self.retired = True
         if self.users == 0:
             self.close()
@@ -763,10 +762,10 @@ _displays_changed_at = 0.0
 
 
 def capture_for(device_name: str, open_now: bool = True) -> Capture | None:
-    """The GPU capture of a monitor (None: the GPU is off, or it can't be done: screenshots through
-    memory then). `open_now` False (a slide): only one already open, never an opening (~100 ms+) in
-    the key path; a missing one is opened later by warm_due. A failed opening is not tried again for
-    RETRY_AFTER_S."""
+    # The GPU capture of a monitor (None: the GPU is off, or it can't be done: screenshots through
+    # memory then). `open_now` False (a slide): only one already open, never an opening (~100 ms+) in
+    # the key path; a missing one is opened later by warm_due. A failed opening is not tried again for
+    # RETRY_AFTER_S.
     global _warm_wanted
     if not ENABLED or _D3D11CreateDevice is None:
         return None
@@ -793,8 +792,8 @@ def capture_for(device_name: str, open_now: bool = True) -> Capture | None:
 
 
 def drop_capture(device_name: str, failed: bool = True) -> None:
-    """A capture that failed (lost after a display change, the secure desktop): closed; with `failed`
-    it is not tried again for RETRY_AFTER_S, else it is opened again when idle (warm_due)."""
+    # A capture that failed (lost after a display change, the secure desktop): closed; with `failed`
+    # it is not tried again for RETRY_AFTER_S, else it is opened again when idle (warm_due).
     global _warm_wanted
     cap = _captures.pop(device_name, None)
     if cap is not None:
@@ -806,18 +805,18 @@ def drop_capture(device_name: str, failed: bool = True) -> None:
 
 
 def drop_captures() -> None:
-    """Every capture closed (the display setup or a GPU setting changed: opened again when needed)."""
+    # Every capture closed (the display setup or a GPU setting changed: opened again when needed).
     for name in list(_captures):
         drop_capture(name, failed=False)
     _capture_failed.clear()
 
 
 def displays_changed() -> None:
-    """The display setup changed (also a full-screen app changing the display mode, at each switch
-    to or from it): which GPU drives each monitor is asked again. Nothing is opened now (it arrives
-    as a slide starts: opening every monitor's capture held the slide still for most of a second).
-    Captures that still work are kept; one Windows took away fails at its next use (that slide
-    takes screenshots) and is opened again later by warm_due."""
+    # The display setup changed (also a full-screen app changing the display mode, at each switch
+    # to or from it): which GPU drives each monitor is asked again. Nothing is opened now (it arrives
+    # as a slide starts: opening every monitor's capture held the slide still for most of a second).
+    # Captures that still work are kept; one Windows took away fails at its next use (that slide
+    # takes screenshots) and is opened again later by warm_due.
     global _warm_wanted, _displays_changed_at
     _gpu_of.clear()
     _warm_wanted = True
@@ -825,9 +824,9 @@ def displays_changed() -> None:
 
 
 def warm_due(idle: bool) -> None:
-    """From the sync timer: opens ONE missing capture (one monitor per tick, ~100 ms each) when no
-    slide runs (`idle`) and the displays have been quiet for WARM_AFTER_S; closes captures of
-    monitors that are gone."""
+    # From the sync timer: opens ONE missing capture (one monitor per tick, ~100 ms each) when no
+    # slide runs (`idle`) and the displays have been quiet for WARM_AFTER_S; closes captures of
+    # monitors that are gone.
     global _warm_wanted
     if not _warm_wanted or not idle or not ENABLED or time.monotonic() - _displays_changed_at < WARM_AFTER_S:
         return
@@ -843,8 +842,8 @@ def warm_due(idle: bool) -> None:
 
 
 def warm_captures() -> None:
-    """Opens every monitor's capture now (the first takes ~100 ms: never in a switch). After the GPU
-    is set up (set_enabled: at start and when the setting turns on)."""
+    # Opens every monitor's capture now (the first takes ~100 ms: never in a switch). After the GPU
+    # is set up (set_enabled: at start and when the setting turns on).
     if not ENABLED:
         return
     for scr in N.screens():

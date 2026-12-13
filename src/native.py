@@ -1,9 +1,8 @@
-"""All Win32 calls (ctypes, no external packages).
-
-Every function gets explicit argtypes/restype: without them ctypes passes and returns C ints, which
-would truncate 64-bit handles. Handles are plain Python ints (0 = NULL) everywhere in the app.
-DLLs are loaded by full path from System32 only, never from the current or script folder.
-"""
+# All Win32 calls (ctypes, no external packages).
+#
+# Every function gets explicit argtypes/restype: without them ctypes passes and returns C ints, which
+# would truncate 64-bit handles. Handles are plain Python ints (0 = NULL) everywhere in the app.
+# DLLs are loaded by full path from System32 only, never from the current or script folder.
 from __future__ import annotations
 
 import _thread
@@ -17,8 +16,8 @@ from ctypes import (POINTER, Structure, WINFUNCTYPE, byref, c_int, c_long, c_siz
 from collections import namedtuple
 
 def _system_dir() -> str:
-    """The System32 folder, wherever Windows is installed. kernel32 is a KnownDLL, so loading it by
-    name always gets the System32 copy."""
+    # The System32 folder, wherever Windows is installed. kernel32 is a KnownDLL, so loading it by
+    # name always gets the System32 copy.
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     get = k32["GetSystemDirectoryW"]
     get.restype, get.argtypes = ctypes.c_uint, [ctypes.c_wchar_p, ctypes.c_uint]
@@ -46,9 +45,9 @@ comctl32 = _load("comctl32.dll")
 
 
 def preload(*names: str) -> None:
-    """Loads System32 DLLs on a thread while the caller goes on (LoadLibrary runs without the GIL),
-    so a later _load(name) finds them in memory. Never raises: a DLL that fails here fails in _load
-    as before. (Same flags as ctypes: LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | _DLL_LOAD_DIR.)"""
+    # Loads System32 DLLs on a thread while the caller goes on (LoadLibrary runs without the GIL),
+    # so a later _load(name) finds them in memory. Never raises: a DLL that fails here fails in _load
+    # as before. (Same flags as ctypes: LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | _DLL_LOAD_DIR.)
     try:
         import _thread
         load = _f(kernel32, "LoadLibraryExW", c_ssize_t, c_wchar_p, c_ssize_t, c_ulong)
@@ -281,7 +280,7 @@ _GetProcessTimes = _f(kernel32, "GetProcessTimes", BOOL, H, POINTER(c_ulonglong)
 
 
 def enable_per_monitor_dpi() -> bool:
-    """Per-Monitor-V2 DPI awareness for the whole process (must run before any window exists)."""
+    # Per-Monitor-V2 DPI awareness for the whole process (must run before any window exists).
     if _SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2):
         return True
     # Already set (e.g. by the interpreter's manifest): fine if it is the same mode
@@ -290,7 +289,7 @@ def enable_per_monitor_dpi() -> bool:
 
 
 def enum_windows() -> list[int]:
-    """Top-level windows, top to bottom of the Z-order."""
+    # Top-level windows, top to bottom of the Z-order.
     if _enum_code is not None and _enum_lock.acquire(False):  # (taken: another thread lists: the ctypes path)
         try:
             if _enum_code is not None and _enum_buf is not None:  # (read again under the lock: turned off meanwhile?)
@@ -331,7 +330,7 @@ _mem_api = None
 
 
 def is_x64() -> bool:
-    """This Python is x64 (x64 machine code runs; also under emulation on ARM64 Windows)."""
+    # This Python is x64 (x64 machine code runs; also under emulation on ARM64 Windows).
     return ctypes.sizeof(c_void_p) == 8 and "AMD64" in sys.version
 
 
@@ -346,7 +345,7 @@ def _memory():
 
 
 def code_alloc(code: bytes) -> int:
-    """Executable memory holding `code` (read and execute only); OSError when it can't be made."""
+    # Executable memory holding `code` (read and execute only); OSError when it can't be made.
     alloc, protect, free, flush = _memory()
     mem = alloc(None, len(code), 0x3000, 0x04)  # MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE
     if not mem:
@@ -365,8 +364,8 @@ def code_free(mem: int) -> None:
 
 
 def set_machine_code(on: bool) -> bool:
-    """Machine-code window listing on or off (Settings > Advanced). Returns whether it is in use: never on a
-    Python that isn't x64 or when the code can't be made (the ctypes path then, same results)."""
+    # Machine-code window listing on or off (Settings > Advanced). Returns whether it is in use: never on a
+    # Python that isn't x64 or when the code can't be made (the ctypes path then, same results).
     global _enum_code, _enum_buf
     if on and _enum_code is None and is_x64():
         try:
@@ -383,7 +382,7 @@ def set_machine_code(on: bool) -> bool:
 
 
 def _enum_windows_machine_code() -> list[int]:
-    """(Called with _enum_lock held.)"""
+    # (Called with _enum_lock held.)
     global _enum_buf
     while True:
         buf = _enum_buf
@@ -410,9 +409,9 @@ _TRANSITIONS_OFF, _TRANSITIONS_ON = byref(c_int(1)), byref(c_int(0))  # (read-on
 
 
 def show_window(h: int, cmd: int) -> bool:
-    """ShowWindow without the DWM fade (Windows 11 fades a window in or out over ~180 ms). The fade is
-    turned off only for this call and straight back on, so the app's own animations (minimize,
-    restore) are unchanged. Switching then shows the new desktop at once, which the slide needs."""
+    # ShowWindow without the DWM fade (Windows 11 fades a window in or out over ~180 ms). The fade is
+    # turned off only for this call and straight back on, so the app's own animations (minimize,
+    # restore) are unchanged. Switching then shows the new desktop at once, which the slide needs.
     _DwmSetTransitions(h, DWMWA_TRANSITIONS_FORCEDISABLED, _TRANSITIONS_OFF, 4)
     try:
         return bool(_ShowWindow(h, cmd))
@@ -421,8 +420,8 @@ def show_window(h: int, cmd: int) -> bool:
 
 
 def show_window_safe(h: int, cmd: int) -> bool:
-    """ShowWindow that does not wait on windows whose thread is not responding (those are shown or
-    hidden asynchronously, with the normal fade)."""
+    # ShowWindow that does not wait on windows whose thread is not responding (those are shown or
+    # hidden asynchronously, with the normal fade).
     return bool(_ShowWindowAsync(h, cmd)) if is_hung(h) else show_window(h, cmd)
 
 
@@ -495,9 +494,9 @@ def get_root(h: int) -> int:
 
 
 def get_root_anchor(h: int) -> int:
-    """The main window at the end of the chain of windows this one floats above (the window
-    itself if it floats above none). Follows GetWindow, not GetAncestor: GetAncestor only
-    reports this link for WS_POPUP windows, so floating overlapped windows would be missed."""
+    # The main window at the end of the chain of windows this one floats above (the window
+    # itself if it floats above none). Follows GetWindow, not GetAncestor: GetAncestor only
+    # reports this link for WS_POPUP windows, so floating overlapped windows would be missed.
     cur = h
     for _ in range(32):  # bounded: never trust such a chain to end
         anchor = _GetWindow(cur, GW_ANCHOR)
@@ -560,8 +559,8 @@ def get_window_rect(h: int) -> tuple[int, int, int, int] | None:
 
 
 def get_visible_frame(h: int) -> tuple[int, int, int, int] | None:
-    """The visible frame of a window, without the invisible resize borders and shadow that
-    GetWindowRect includes. Falls back to GetWindowRect."""
+    # The visible frame of a window, without the invisible resize borders and shadow that
+    # GetWindowRect includes. Falls back to GetWindowRect.
     r = RECT()
     if (_DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, byref(r), sizeof(r)) == 0
             and r.right > r.left and r.bottom > r.top):
@@ -593,7 +592,7 @@ def _monitor_info(hmon: int) -> MONITORINFOEXW | None:
 
 
 def screens() -> list[Screen]:
-    """All attached displays, in the calling thread's DPI coordinates."""
+    # All attached displays, in the calling thread's DPI coordinates.
     global _device_hmon
     result: list[Screen] = []
     add = result.append
@@ -610,7 +609,7 @@ def screens() -> list[Screen]:
 
 
 def get_work_area(device: str) -> tuple[int, int, int, int] | None:
-    """Work area of a display (e.g. \\\\.\\DISPLAY3) in the calling thread's DPI coordinates."""
+    # Work area of a display (e.g. \\.\DISPLAY3) in the calling thread's DPI coordinates.
     hmon = _device_hmon.get(device)
     if hmon:
         # (that one monitor asked directly: its answer names its device, so a stale handle never counts)
@@ -624,8 +623,8 @@ def get_work_area(device: str) -> tuple[int, int, int, int] | None:
 
 
 def pick_screen(scr_list, pos=None):
-    """The screen containing `pos`, else the primary one, else the first; None if there is none
-    (Windows briefly reports no displays while it reconfigures them)."""
+    # The screen containing `pos`, else the primary one, else the first; None if there is none
+    # (Windows briefly reports no displays while it reconfigures them).
     if pos is not None:
         for s in scr_list:
             if s.bounds[0] <= pos[0] < s.bounds[2] and s.bounds[1] <= pos[1] < s.bounds[3]:
@@ -653,8 +652,8 @@ def monitor_device_under_cursor() -> str | None:
 
 
 def displays_changed() -> None:
-    """The displays changed (WM_DISPLAYCHANGE): the device → monitor mapping is dropped until
-    screens() runs again (get_work_area checks it anyway: this only saves a wasted question)."""
+    # The displays changed (WM_DISPLAYCHANGE): the device → monitor mapping is dropped until
+    # screens() runs again (get_work_area checks it anyway: this only saves a wasted question).
     global _device_hmon
     _device_hmon = {}
 
@@ -666,8 +665,8 @@ def monitor_device_of_window(h: int) -> str | None:
 
 
 def get_monitor_id(device: str) -> str:
-    """Stable identity of the monitor shown on a display output: its device interface path.
-    Unlike the \\\\.\\DISPLAYn name, it stays the same across reboots and reconnects. "" if unknown."""
+    # Stable identity of the monitor shown on a display output: its device interface path.
+    # Unlike the \\.\DISPLAYn name, it stays the same across reboots and reconnects. "" if unknown.
     EDD_GET_DEVICE_INTERFACE_NAME, DISPLAY_DEVICE_ACTIVE = 1, 1
     for i in range(8):
         dd = DISPLAY_DEVICEW()
@@ -683,7 +682,7 @@ _display_names: dict[str, str] = {}  # device interface path -> display name (a 
 
 
 def edid_name(edid: bytes) -> str:
-    """The monitor name an EDID holds (its 0xFC descriptor), "" if none."""
+    # The monitor name an EDID holds (its 0xFC descriptor), "" if none.
     for o in range(54, min(len(edid), 126), 18):
         d = edid[o:o + 18]
         if len(d) == 18 and d[0:3] == b"\0\0\0" and d[3] == 0xFC:
@@ -692,9 +691,9 @@ def edid_name(edid: bytes) -> str:
 
 
 def display_name(monitor_id: str) -> str:
-    """The display's name, from the monitor's own EDID (as Windows shows it in Settings); its
-    hardware id ("ABC1234") when the EDID has no name. Unlike \\\\.\\DISPLAYn, the same monitor
-    has the same name on any port. "" for an unknown monitor."""
+    # The display's name, from the monitor's own EDID (as Windows shows it in Settings); its
+    # hardware id ("ABC1234") when the EDID has no name. Unlike \\.\DISPLAYn, the same monitor
+    # has the same name on any port. "" for an unknown monitor.
     if not monitor_id:
         return ""
     name = _display_names.get(monitor_id)
@@ -734,8 +733,8 @@ def set_placement(h: int, wp: WINDOWPLACEMENT) -> bool:
 
 
 def show_by_placement(h: int, wp: WINDOWPLACEMENT) -> bool:
-    """SetWindowPlacement with a show command, without the DWM fade (like show_window): a window shown
-    in its saved state appears at once, with the rest of its desktop."""
+    # SetWindowPlacement with a show command, without the DWM fade (like show_window): a window shown
+    # in its saved state appears at once, with the rest of its desktop.
     _DwmSetTransitions(h, DWMWA_TRANSITIONS_FORCEDISABLED, _TRANSITIONS_OFF, 4)
     try:
         return set_placement(h, wp)
@@ -744,10 +743,10 @@ def show_by_placement(h: int, wp: WINDOWPLACEMENT) -> bool:
 
 
 class in_window_dpi_context:  # noqa: N801 - used like a function: `with in_window_dpi_context(h):`
-    """Runs the block with this thread in the window's own DPI awareness. Get/SetWindowPlacement do
-    not convert coordinates consistently between a per-monitor-aware caller and a DPI-unaware window,
-    so placements are read, translated and written in the window's own coordinate space, together
-    with monitor work areas from get_work_area."""
+    # Runs the block with this thread in the window's own DPI awareness. Get/SetWindowPlacement do
+    # not convert coordinates consistently between a per-monitor-aware caller and a DPI-unaware window,
+    # so placements are read, translated and written in the window's own coordinate space, together
+    # with monitor work areas from get_work_area.
     __slots__ = ("_h", "_old")
 
     def __init__(self, h: int):
@@ -766,7 +765,7 @@ PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 
 def get_exe_path(h: int) -> str:
-    """Full path of the program that owns the window ("" if it cannot be read)."""
+    # Full path of the program that owns the window ("" if it cannot be read).
     p = _OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, get_pid(h))
     if not p:
         return ""
@@ -779,9 +778,9 @@ def get_exe_path(h: int) -> str:
 
 
 def process_started(pid: int) -> int:
-    """When a process started (FILETIME as an int; 0 if it cannot be read). With the pid it names one
-    process for sure: a pid can be used again, its start time can't, and setting the clock later
-    does not change it."""
+    # When a process started (FILETIME as an int; 0 if it cannot be read). With the pid it names one
+    # process for sure: a pid can be used again, its start time can't, and setting the clock later
+    # does not change it.
     p = _OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid) if pid else 0
     if not p:
         return 0
@@ -797,8 +796,8 @@ _cmdline_api: list = []  # NtQueryInformationProcess, declared on first use (Aut
 
 
 def process_command_line(pid: int) -> str:
-    """The command line a process was started with ("" if it can't be read: an elevated process, or
-    one already gone). Only for processes of this user."""
+    # The command line a process was started with ("" if it can't be read: an elevated process, or
+    # one already gone). Only for processes of this user.
     if not _cmdline_api:
         _cmdline_api.append(_f(_load("ntdll.dll"), "NtQueryInformationProcess", c_long, H, c_ulong, c_void_p,
                                c_ulong, POINTER(c_ulong)))
@@ -828,7 +827,7 @@ FRAME_CLASS, CORE_CLASS = "ApplicationFrameWindow", "Windows.UI.Core.CoreWindow"
 
 
 def _process_app_id(pid: int) -> str:
-    """The app id (AppUserModelID) of a packaged app's process ("" for other programs)."""
+    # The app id (AppUserModelID) of a packaged app's process ("" for other programs).
     p = _OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid) if pid else 0
     if not p:
         return ""
@@ -841,9 +840,9 @@ def _process_app_id(pid: int) -> str:
 
 
 def window_app_id(h: int) -> str:
-    """The app id (AppUserModelID) of a packaged app's window (Store apps, packaged programs): what
-    starts it again (shell:AppsFolder\\<id>). A Store app's frame belongs to the shared host: the
-    app's own window inside it says which app it is. "" for other programs."""
+    # The app id (AppUserModelID) of a packaged app's window (Store apps, packaged programs): what
+    # starts it again (shell:AppsFolder\<id>). A Store app's frame belongs to the shared host: the
+    # app's own window inside it says which app it is. "" for other programs.
     if get_class(h) == FRAME_CLASS:
         core = _FindWindowExW(h, 0, CORE_CLASS, None)
         if core:
@@ -854,7 +853,7 @@ def window_app_id(h: int) -> str:
 
 
 def running_app_ids() -> set[str]:
-    """The app ids of the packaged apps running now."""
+    # The app ids of the packaged apps running now.
     out = set()
     for pid in _all_pids():
         app = _process_app_id(pid)
@@ -864,7 +863,7 @@ def running_app_ids() -> set[str]:
 
 
 def start_app(app_id: str) -> None:
-    """Starts a packaged app by its app id, as the Start menu does (raises OSError if it can't)."""
+    # Starts a packaged app by its app id, as the Start menu does (raises OSError if it can't).
     import subprocess
     explorer = os.path.join(os.path.dirname(_SYS32), "explorer.exe")
     subprocess.Popen([explorer, "shell:AppsFolder\\" + app_id], close_fds=True)
@@ -882,7 +881,7 @@ def _all_pids() -> list[int]:
 
 
 def running_programs() -> set[str]:
-    """Lowercased paths of the programs running now (those this user can query)."""
+    # Lowercased paths of the programs running now (those this user can query).
     out = set()
     buf = create_unicode_buffer(1024)
     for pid in _all_pids():
@@ -906,13 +905,13 @@ DRIVE_FIXED = 3
 
 
 def is_fixed_drive(root: str) -> bool:
-    """A local fixed disk (C:\\ ...): never "offline", however slowly it answers (any other drive, a
-    network one above all, may wait for a timeout)."""
+    # A local fixed disk (C:\ ...): never "offline", however slowly it answers (any other drive, a
+    # network one above all, may wait for a timeout).
     return _GetDriveTypeW(root) == DRIVE_FIXED
 
 
 def wall_time() -> float:
-    """Seconds since 1970 (survives reboots, unlike tick_count64)."""
+    # Seconds since 1970 (survives reboots, unlike tick_count64).
     return time.time()
 
 
@@ -920,9 +919,9 @@ _logon: list[int] = []  # this process's sign-in session's logon time, read once
 
 
 def session_logon_time() -> int:
-    """When the Windows session this process runs in was signed in (FILETIME as an int; 0 if it can't
-    be read). Every sign-in gives a new one: a restart, a shutdown with Fast Startup (uptime goes on
-    then) or a sign-out; a Remote Desktop reconnect keeps it. wtsapi32 loaded on first use."""
+    # When the Windows session this process runs in was signed in (FILETIME as an int; 0 if it can't
+    # be read). Every sign-in gives a new one: a restart, a shutdown with Fast Startup (uptime goes on
+    # then) or a sign-out; a Remote Desktop reconnect keeps it. wtsapi32 loaded on first use.
     if not _logon:
         value = 0
         try:
@@ -986,8 +985,8 @@ def dwm_update_thumbnail(tid: int, visible: bool, dest=None, src=None) -> None:
 
 
 def get_window_small_icon(h: int) -> int:
-    """A copy of the window's small icon (destroy it with destroy_icon), or 0. Uses a timeout so
-    unresponsive apps cannot hang us."""
+    # A copy of the window's small icon (destroy it with destroy_icon), or 0. Uses a timeout so
+    # unresponsive apps cannot hang us.
     res = c_size_t(0)
     _SendMessageTimeoutW(h, WM_GETICON, ICON_SMALL2, 0, SMTO_ABORTIFHUNG, 120, byref(res))
     hicon = res.value or _GetClassLongPtrW(h, GCLP_HICONSM)

@@ -1,8 +1,7 @@
-"""End-to-end test of the real app process: pythonw -B -m src, in test mode (temporary data
-folder, scoped to the test windows' process). Drives it with the same messages Windows sends it.
-
-    python -B src/tests/live_app.py
-"""
+# End-to-end test of the real app process: pythonw -B -m src, in test mode (temporary data
+# folder, scoped to the test windows' process). Drives it with the same messages Windows sends it.
+#
+#     python -B src/tests/live_app.py
 from __future__ import annotations
 
 import ctypes
@@ -61,7 +60,7 @@ _Process32NextW = N._f(N.kernel32, "Process32NextW", N.BOOL, N.H, ctypes.POINTER
 
 
 def child_pids(pid: int, exe: str) -> list[int]:
-    """Running child processes of pid with that executable name."""
+    # Running child processes of pid with that executable name.
     snap = _CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
     if snap in (0, -1):
         return []
@@ -96,8 +95,9 @@ def dialog_of(pid: int) -> int:
 
 
 def answer(pid: int, button: int, timeout=5.0) -> str:
-    """Waits for the app's message box, presses a button (IDYES 6, IDNO 7; the OK button of an OK-only box has ID 2) and returns its
-    title ("" if no message box appeared)."""
+    # Waits for the app's message box, presses a button (IDYES 6, IDNO 7; the OK button of an OK-only box has ID 2) and
+    # returns its
+    # title ("" if no message box appeared).
     if not wait_for(lambda: dialog_of(pid) != 0, timeout):
         return ""
     d = dialog_of(pid)
@@ -116,7 +116,7 @@ EVENT_OBJECT_HIDE = 0x8003
 
 
 def pump_until(pred, timeout: float) -> bool:
-    """wait_for that also delivers this thread's messages (WinEvent hooks need them)."""
+    # wait_for that also delivers this thread's messages (WinEvent hooks need them).
     end = time.monotonic() + timeout
     msg = G.MSG()
     while time.monotonic() < end:
@@ -132,9 +132,9 @@ def pump_until(pred, timeout: float) -> bool:
 class App:
     def __init__(self, data: str, pids: set[int], capture_stderr: bool = False, extra_env=None, wait=True,
                  args: tuple[str, ...] = ()):
-        """capture_stderr: run under python.exe (without a console window) so that anything the app
-        prints to stderr, such as an error swallowed in a callback, can be checked. args: the app's
-        own (e.g. --recovery)."""
+        # capture_stderr: run under python.exe (without a console window) so that anything the app
+        # prints to stderr, such as an error swallowed in a callback, can be checked. args: the app's
+        # own (e.g. --recovery).
         env = dict(os.environ)
         env["DISPLAYDESKTOP_DATA"] = data
         env["DISPLAYDESKTOP_TEST_PIDS"] = ",".join(map(str, pids))
@@ -163,7 +163,7 @@ class App:
         self.post(N.WM_HOTKEY, hid)
 
     def new_desktop(self) -> None:
-        """What the overview's "+" does (the only way to add a desktop), via a test-mode message."""
+        # What the overview's "+" does (the only way to add a desktop), via a test-mode message.
         self.post(T.WM_TEST_NEW_DESKTOP)
 
     def exited(self, timeout=10.0) -> bool:

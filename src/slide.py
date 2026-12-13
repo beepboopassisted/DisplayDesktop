@@ -1,26 +1,26 @@
-"""macOS-style switch animation: the desktops sit side by side like one long comic strip, and the
-strip slides by one desktop. Just before the switch, a screenshot of the monitor is shown on a
-fixed layer covering the monitor; the windows are swapped underneath; once they have painted, the
-new desktop is captured too (the layer is excluded from screen capture, so it photographs what is
-under it without any flicker); then both pictures slide together, the old one out and the new one
-in right behind it. When the strip has moved by one desktop the layer goes away, leaving the real
-new desktop, which looks exactly like the last frame. The layer never extends past the monitor and
-never takes clicks. Where Windows cannot exclude a window from capture (older Windows builds),
-the old picture slides off and reveals the new desktop underneath instead.
-
-At the first or last desktop there is nothing to switch to: the screenshot bounces instead (it is
-pushed a little in the direction asked for and springs back, with a dark edge in the gap).
-
-Smoothness: frames are drawn in step with the monitor's own refresh (a worker thread waits for its
-vertical blank and posts one frame message each time), and each frame's position is computed from
-the time of that refresh, so the image moves the same distance every frame. A timer paces the
-frames only if no refresh signal can be had. The motion eases in and out (no jump at the start).
-
-GPU: when the layer is excluded from capture, the pictures are handed to the GPU once (gpu.Layer,
-DirectComposition) and each frame only moves them, instead of copying two full-monitor pictures per
-frame on the CPU. The window's own content is then just black (the bounce gap). Any GPU failure
-falls back to the CPU drawing, even in the middle of an animation. `paint()` is the CPU drawing of
-the current frame in both cases (tests record frames with it)."""
+# macOS-style switch animation: the desktops sit side by side like one long comic strip, and the
+# strip slides by one desktop. Just before the switch, a screenshot of the monitor is shown on a
+# fixed layer covering the monitor; the windows are swapped underneath; once they have painted, the
+# new desktop is captured too (the layer is excluded from screen capture, so it photographs what is
+# under it without any flicker); then both pictures slide together, the old one out and the new one
+# in right behind it. When the strip has moved by one desktop the layer goes away, leaving the real
+# new desktop, which looks exactly like the last frame. The layer never extends past the monitor and
+# never takes clicks. Where Windows cannot exclude a window from capture (older Windows builds),
+# the old picture slides off and reveals the new desktop underneath instead.
+#
+# At the first or last desktop there is nothing to switch to: the screenshot bounces instead (it is
+# pushed a little in the direction asked for and springs back, with a dark edge in the gap).
+#
+# Smoothness: frames are drawn in step with the monitor's own refresh (a worker thread waits for its
+# vertical blank and posts one frame message each time), and each frame's position is computed from
+# the time of that refresh, so the image moves the same distance every frame. A timer paces the
+# frames only if no refresh signal can be had. The motion eases in and out (no jump at the start).
+#
+# GPU: when the layer is excluded from capture, the pictures are handed to the GPU once (gpu.Layer,
+# DirectComposition) and each frame only moves them, instead of copying two full-monitor pictures per
+# frame on the CPU. The window's own content is then just black (the bounce gap). Any GPU failure
+# falls back to the CPU drawing, even in the middle of an animation. `paint()` is the CPU drawing of
+# the current frame in both cases (tests record frames with it).
 from __future__ import annotations
 
 import ctypes
@@ -43,7 +43,7 @@ _FALLBACK_FRAME_S = 1 / 60
 
 
 def ease(t: float) -> float:
-    """Ease-in-out (sine): starts and ends gently, fastest in the middle."""
+    # Ease-in-out (sine): starts and ends gently, fastest in the middle.
     return 0.5 - 0.5 * math.cos(math.pi * min(1.0, max(0.0, t)))
 
 
@@ -60,15 +60,15 @@ _SPRING_PEAK = max(_spring_raw(i / 1000) for i in range(1001))
 
 
 def spring(t: float) -> float:
-    """Bounce curve: out to 1, back past 0 a little, settles at 0 (damped spring)."""
+    # Bounce curve: out to 1, back past 0 a little, settles at 0 (damped spring).
     if t <= 0.0 or t >= 1.0:
         return 0.0
     return _spring_raw(t) / _SPRING_PEAK
 
 
 def bounce_offset(t: float, width: int, direction: int) -> int:
-    """Where the image is drawn at time t (0..1) of a bounce on a monitor `width` pixels wide.
-    Asked to go right (+1): the desktop is pushed left (negative), as if it tried to move on."""
+    # Where the image is drawn at time t (0..1) of a bounce on a monitor `width` pixels wide.
+    # Asked to go right (+1): the desktop is pushed left (negative), as if it tried to move on.
     amplitude = max(BOUNCE_MIN_PX, int(width * BOUNCE_FRACTION))
     sign = 1 if direction > 0 else -1
     return -sign * int(round(spring(t) * amplitude))
@@ -110,7 +110,7 @@ WDA_EXCLUDEFROMCAPTURE = 0x11
 
 
 def capture_screen(bounds) -> tuple[int, int, int] | None:
-    """Copies a screen area into a new memory bitmap: (dc, bitmap, previously selected object)."""
+    # Copies a screen area into a new memory bitmap: (dc, bitmap, previously selected object).
     l, t, r, b = bounds
     w, h = r - l, b - t
     screen = G.GetDC(0)
@@ -140,17 +140,17 @@ def free_capture(cap) -> None:
 
 
 def strip_positions(offset: int, width: int, direction: int) -> tuple[int, int]:
-    """Where the old and the new desktop are drawn when the strip has moved `offset` pixels.
-    Forward (+1): the next desktop is on the right, so both move left; backward: both move right.
-    The two pictures always touch, like neighbouring panels of a comic strip."""
+    # Where the old and the new desktop are drawn when the strip has moved `offset` pixels.
+    # Forward (+1): the next desktop is on the right, so both move left; backward: both move right.
+    # The two pictures always touch, like neighbouring panels of a comic strip.
     if direction > 0:
         return -offset, width - offset
     return offset, offset - width
 
 
 class _FramePacer:
-    """Worker thread: once per refresh of the given monitor, records the time and posts WM_FRAME
-    to the overlay (at most one frame message waiting at a time). Never raises."""
+    # Worker thread: once per refresh of the given monitor, records the time and posts WM_FRAME
+    # to the overlay (at most one frame message waiting at a time). Never raises.
 
     def __init__(self, hwnd: int, device: str):
         self._hwnd, self._device = hwnd, device
@@ -226,9 +226,9 @@ class _FramePacer:
 class _Overlay(G.Window):
     def __init__(self, bounds, device: str, shot_dc: int, shot_bmp: int, old_obj: int, direction: int,
                  on_done, live: "gpu.Capture | None" = None):
-        """`live`: the monitor's GPU capture (its latest frame is the old desktop; the new one is taken
-        from it while sliding, refreshed every frame). Without it the pictures are GDI screenshots
-        (`shot_*`). A live overlay that can't be set up raises OSError (the caller uses screenshots)."""
+        # `live`: the monitor's GPU capture (its latest frame is the old desktop; the new one is taken
+        # from it while sliding, refreshed every frame). Without it the pictures are GDI screenshots
+        # (`shot_*`). A live overlay that can't be set up raises OSError (the caller uses screenshots).
         super().__init__()
         self._excluded = False
         self._dc, self._bmp, self._old = shot_dc, shot_bmp, old_obj
@@ -283,10 +283,10 @@ class _Overlay(G.Window):
         self.set_timer(_FAILSAFE, 1500, self.slide_out)
 
     def _put_on_gpu(self) -> None:
-        """The screenshot as a GPU layer on the GPU that drives this monitor, committed before the
-        window shows. Only when that GPU is available (none, GPU off or failing: the CPU draws, with
-        no new try on every switch). A layer that fails to set up drops that GPU's devices and pauses
-        it (gpu.layer_failed)."""
+        # The screenshot as a GPU layer on the GPU that drives this monitor, committed before the
+        # window shows. Only when that GPU is available (none, GPU off or failing: the CPU draws, with
+        # no new try on every switch). A layer that fails to set up drops that GPU's devices and pauses
+        # it (gpu.layer_failed).
         devices = gpu.devices_for(self._device)
         if devices is None:
             return
@@ -305,8 +305,8 @@ class _Overlay(G.Window):
         self._gpu = layer
 
     def _put_live_on_gpu(self) -> None:
-        """The old desktop (a GPU texture) as the layer's first picture, committed before the window
-        shows. Raises OSError (the caller falls back to screenshots)."""
+        # The old desktop (a GPU texture) as the layer's first picture, committed before the window
+        # shows. Raises OSError (the caller falls back to screenshots).
         layer = gpu.Layer(self.hwnd, self._live.devices)
         try:
             layer.add_texture(self._old_tex, self._w, self._h)
@@ -317,8 +317,8 @@ class _Overlay(G.Window):
         self._gpu = layer
 
     def _start_live_strip(self, now: float) -> bool:
-        """The live new desktop joins the strip once the screen shows a frame from after the switch
-        (or LIVE_WAIT_MS passed). Returns whether the strip runs."""
+        # The live new desktop joins the strip once the screen shows a frame from after the switch
+        # (or LIVE_WAIT_MS passed). Returns whether the strip runs.
         live = self._live
         live.grab(0)
         if live.present <= self._committed and (now - self._started) * 1000.0 < LIVE_WAIT_MS:
@@ -328,8 +328,8 @@ class _Overlay(G.Window):
         return True
 
     def _add_screenshot_strip(self) -> None:
-        """The new desktop as a screenshot, into the strip of a slide whose GPU capture was lost (the
-        layer is left out of screen captures: the screenshot is the new desktop beneath it)."""
+        # The new desktop as a screenshot, into the strip of a slide whose GPU capture was lost (the
+        # layer is left out of screen captures: the screenshot is the new desktop beneath it).
         shot = capture_screen(self._bounds) if self._excluded else None
         if shot is None:
             return  # (the old desktop slides on alone, its edge dark)
@@ -346,7 +346,7 @@ class _Overlay(G.Window):
         return self._pacer.source if self._pacer is not None else "timer"
 
     def bounce(self, direction: int) -> None:
-        """No desktop further that way: push the image a little and let it spring back."""
+        # No desktop further that way: push the image a little and let it spring back.
         self._bounce = 1 if direction > 0 else -1
         self.slide_out()
 
@@ -424,13 +424,13 @@ class _Overlay(G.Window):
             self.destroy()  # also ends its timers
 
     def _live_frame(self, now: float) -> None:
-        """The comic strip with the GPU capture: the old desktop and the live new one side by side.
-        It moves from the first frame after the switch (the clock starts at slide_out); the new
-        desktop joins once the screen shows it (until then its edge is dark: a few dozen pixels at the
-        slow start). It is refreshed every frame, so a window that paints late (shown for the first
-        time) is in the strip as soon as it has painted, never popping in at the end. The capture lost
-        mid-slide (a display change takes it away: DXGI_ERROR_ACCESS_LOST): the slide goes on, the new
-        desktop from a screenshot (or the last frame it had)."""
+        # The comic strip with the GPU capture: the old desktop and the live new one side by side.
+        # It moves from the first frame after the switch (the clock starts at slide_out); the new
+        # desktop joins once the screen shows it (until then its edge is dark: a few dozen pixels at the
+        # slow start). It is refreshed every frame, so a window that paints late (shown for the first
+        # time) is in the strip as soon as it has painted, never popping in at the end. The capture lost
+        # mid-slide (a display change takes it away: DXGI_ERROR_ACCESS_LOST): the slide goes on, the new
+        # desktop from a screenshot (or the last frame it had).
         if not self._capture_lost:
             try:
                 if not self._live_strip:
@@ -490,7 +490,7 @@ class _Overlay(G.Window):
         return self._gpu is not None
 
     def _show_frame(self) -> None:
-        """Puts the current positions on screen: moves the GPU pictures, or redraws on the CPU."""
+        # Puts the current positions on screen: moves the GPU pictures, or redraws on the CPU.
         if self._gpu is not None:
             try:
                 self._gpu.set_offsets([self._image_x, self._new_x])
@@ -506,8 +506,8 @@ class _Overlay(G.Window):
         self._presented()
 
     def _gpu_failed(self) -> None:
-        """The GPU stopped working: continue on the CPU (the window repaints the pictures). Only this
-        layer's own device is dropped (another slide may already use a newer one)."""
+        # The GPU stopped working: continue on the CPU (the window repaints the pictures). Only this
+        # layer's own device is dropped (another slide may already use a newer one).
         owner = None
         if self._gpu is not None:
             owner = self._gpu.device
@@ -522,12 +522,13 @@ class _Overlay(G.Window):
             G.InvalidateRect(self.hwnd, None, False)
 
     def _presented(self) -> None:
-        """Called after each frame reaches the screen (tests hook it to record frames)."""
+        # Called after each frame reaches the screen (tests hook it to record frames).
+        pass
 
     def paint(self, hdc: int) -> None:
-        """Draws the current frame on the CPU: the window's content without the GPU, and what the GPU
-        pictures show otherwise (tests record frames with it: the layer is left out of screen
-        captures). Live pictures are read back from the GPU for it (slow: only tests draw them)."""
+        # Draws the current frame on the CPU: the window's content without the GPU, and what the GPU
+        # pictures show otherwise (tests record frames with it: the layer is left out of screen
+        # captures). Live pictures are read back from the GPU for it (slow: only tests draw them).
         if self._live is not None and self._gpu is not None:
             try:
                 if not self._dc and self._old_tex:
@@ -580,11 +581,11 @@ class SlideAnimator:
         self._active: dict[str, _Overlay] = {}
 
     def begin(self, device: str, direction: int) -> None:
-        """Before the switch starts: captures the monitor and shows the layer."""
+        # Before the switch starts: captures the monitor and shows the layer.
         self._show(device, direction)
 
     def bounce(self, device: str, direction: int) -> None:
-        """No desktop further in that direction: a short bounce on that monitor."""
+        # No desktop further in that direction: a short bounce on that monitor.
         o = self._show(device, direction)
         if o is not None:
             o.bounce(direction)
@@ -631,7 +632,7 @@ class SlideAnimator:
         return o
 
     def commit(self, device: str) -> None:
-        """The switch completed: start the slide."""
+        # The switch completed: start the slide.
         o = self._active.get(device)
         if o is not None:
             o.slide_out()

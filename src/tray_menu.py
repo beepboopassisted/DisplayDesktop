@@ -1,15 +1,15 @@
-"""The tray menu's items, drawn by the app (owner-drawn) so the keyboard shortcuts can sit in a
-right-aligned column with clear arrow keys.
-
-A standard menu draws every item in one font, and Segoe UI's arrows (← ↑ →) are thin; ↑ is narrow
-enough to look squished. Here the label and "Ctrl+Alt+" use Segoe UI at FONT_PT (Windows' 9 pt menu font) and the arrow
-uses Segoe Fluent Icons (else Segoe MDL2 Assets; plain Segoe UI arrows if neither exists),
-whose arrows are even and easy to see. The background comes from the Windows menu theme (uxtheme
-"MENU"); the hover highlight and separators are drawn in the Windows 11 style (a light rounded
-highlight, a thin line), because the theme's own versions are the older flat blue/grey ones. Separators
-are owner-drawn too (ID 0): mixed with owner-drawn items the system draws them as grey bands.
-Sizes follow the DPI of the monitor the menu opens on (the one under the mouse).
-"""
+# The tray menu's items, drawn by the app (owner-drawn) so the keyboard shortcuts can sit in a
+# right-aligned column with clear arrow keys.
+#
+# A standard menu draws every item in one font, and Segoe UI's arrows (← ↑ →) are thin; ↑ is narrow
+# enough to look squished. Here the label and "Ctrl+Alt+" use Segoe UI at FONT_PT (Windows' 9 pt menu font) and the
+# arrow
+# uses Segoe Fluent Icons (else Segoe MDL2 Assets; plain Segoe UI arrows if neither exists),
+# whose arrows are even and easy to see. The background comes from the Windows menu theme (uxtheme
+# "MENU"); the hover highlight and separators are drawn in the Windows 11 style (a light rounded
+# highlight, a thin line), because the theme's own versions are the older flat blue/grey ones. Separators
+# are owner-drawn too (ID 0): mixed with owner-drawn items the system draws them as grey bands.
+# Sizes follow the DPI of the monitor the menu opens on (the one under the mouse).
 from __future__ import annotations
 
 import ctypes
@@ -73,7 +73,7 @@ _MONITOR_DEFAULTTONEAREST = 2
 
 
 def dpi_at(pos: tuple[int, int]) -> int:
-    """Effective DPI of the monitor at a screen point (96 if unknown)."""
+    # Effective DPI of the monitor at a screen point (96 if unknown).
     x, y = c_uint(96), c_uint(96)
     hmon = N._MonitorFromPoint(N.POINT(*pos), _MONITOR_DEFAULTTONEAREST)
     return x.value if hmon and _GetDpiForMonitor(hmon, 0, byref(x), byref(y)) == 0 else 96
@@ -83,7 +83,7 @@ _icon_face: str | None = None
 
 
 def icon_face() -> str:
-    """The first installed icon font, or "" (then plain arrows are used)."""
+    # The first installed icon font, or "" (then plain arrows are used).
     global _icon_face
     if _icon_face is None:
         _icon_face = ""
@@ -105,14 +105,14 @@ def icon_face() -> str:
 
 
 def arrow_glyph(arrow: str) -> tuple[str, bool]:
-    """(character, uses the icon font)."""
+    # (character, uses the icon font).
     if icon_face():
         return ICON_ARROWS[arrow], True
     return TEXT_ARROWS[arrow], False
 
 
 class MenuPainter:
-    """Measures and draws the owner-drawn items of one popup menu (one per show_menu call)."""
+    # Measures and draws the owner-drawn items of one popup menu (one per show_menu call).
 
     def __init__(self, hwnd: int, items: list[Item], dpi: int):
         self.items = {it.id: it for it in items}

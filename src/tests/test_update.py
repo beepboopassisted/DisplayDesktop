@@ -1,5 +1,5 @@
-"""Check For Updates: versions compared, GitHub's answer read, what the dialog says and offers. No test
-touches the network (urlopen is replaced)."""
+# Check For Updates: versions compared, GitHub's answer read, what the dialog says and offers. No test
+# touches the network (urlopen is replaced).
 from __future__ import annotations
 
 import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
@@ -109,8 +109,8 @@ class Answer(unittest.TestCase):
             update.download(ZIP, limit=10)
 
     def test_https_is_windows_own_never_python_s_ssl(self):
-        """WinHTTP checks certificates like the browser (Windows fetches a missing root itself); Python's
-        ssl failed now and then on this very request."""
+        # WinHTTP checks certificates like the browser (Windows fetches a missing root itself); Python's
+        # ssl failed now and then on this very request.
         import inspect
         src = inspect.getsource(update)
         self.assertNotIn("urllib", src)

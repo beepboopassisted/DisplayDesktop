@@ -1,17 +1,16 @@
-"""Start with Windows: the shortcut "DisplayDesktop.lnk" in the user's Startup folder, written by
-shortcut.py. Its target is "<this folder>\\DisplayDesktop.pyw" itself (no arguments, work folder =
-this folder, icon src/app.ico): Windows starts it through the .pyw file association (the Python
-launcher), and Settings > Apps > Startup lists it as "DisplayDesktop.pyw" (a pythonw.exe target is
-listed as "Python"). On a PC whose .pyw files open with no Python: the full path of this Python's
-pythonw.exe with the launch flags.
-
-On = the shortcut exists and the Startup apps page has not turned it off (StartupApproved\\StartupFolder
-"DisplayDesktop.lnk": an odd first byte = off). A shortcut differing only in the letter case of its
-paths is current; any other is outdated and rewritten at launch while on. Older versions used the HKCU
-Run value "DisplayDesktop": refresh() moves it to the shortcut (an entry turned off stays off) and
-deletes it. The Settings item uses this module.
-A copy in test mode (DISPLAYDESKTOP_DATA set) never touches the shortcut or the registry.
-"""
+# Start with Windows: the shortcut "DisplayDesktop.lnk" in the user's Startup folder, written by
+# shortcut.py. Its target is "<this folder>\DisplayDesktop.pyw" itself (no arguments, work folder =
+# this folder, icon src/app.ico): Windows starts it through the .pyw file association (the Python
+# launcher), and Settings > Apps > Startup lists it as "DisplayDesktop.pyw" (a pythonw.exe target is
+# listed as "Python"). On a PC whose .pyw files open with no Python: the full path of this Python's
+# pythonw.exe with the launch flags.
+#
+# On = the shortcut exists and the Startup apps page has not turned it off (StartupApproved\StartupFolder
+# "DisplayDesktop.lnk": an odd first byte = off). A shortcut differing only in the letter case of its
+# paths is current; any other is outdated and rewritten at launch while on. Older versions used the HKCU
+# Run value "DisplayDesktop": refresh() moves it to the shortcut (an entry turned off stays off) and
+# deletes it. The Settings item uses this module.
+# A copy in test mode (DISPLAYDESKTOP_DATA set) never touches the shortcut or the registry.
 from __future__ import annotations
 
 import os
@@ -38,20 +37,20 @@ _unanswered = set()  # roots (normcased drive or UNC share) whose check did not 
 
 
 def _is_file(path: str) -> bool:
-    """on_path_all's check of one file (tests replace this, never os.path.isfile: probe threads of
-    another search may still be running)."""
+    # on_path_all's check of one file (tests replace this, never os.path.isfile: probe threads of
+    # another search may still be running).
     return os.path.isfile(path)
 
 
 def on_path_all(cmd: str, folders: list[str] | None = None):
-    """Each `cmd` file in a PATH folder (`folders`, default this process's PATH), in PATH order. The
-    exact name, ".exe" added only without an extension (CreateProcess's rule; no PATHEXT). Only
-    folders with a drive or UNC root (`\\\\server\\share` and `//server/share` too): never the current
-    folder nor a relative or drive-relative entry. Folders not on a fixed disk (UNC, a network,
-    removable or optical drive) are checked on threads, started only as the search gets to them (a
-    caller taking the first match starts none past it), at most SLOW_WAIT_S for all of one search: one
-    that has not answered by then is skipped and its root is never checked again this run (never a
-    wait for the network timeout, no new stuck thread per search). No shutil (it loads bz2 and lzma)."""
+    # Each `cmd` file in a PATH folder (`folders`, default this process's PATH), in PATH order. The
+    # exact name, ".exe" added only without an extension (CreateProcess's rule; no PATHEXT). Only
+    # folders with a drive or UNC root (`\\server\share` and `//server/share` too): never the current
+    # folder nor a relative or drive-relative entry. Folders not on a fixed disk (UNC, a network,
+    # removable or optical drive) are checked on threads, started only as the search gets to them (a
+    # caller taking the first match starts none past it), at most SLOW_WAIT_S for all of one search: one
+    # that has not answered by then is skipped and its root is never checked again this run (never a
+    # wait for the network timeout, no new stuck thread per search). No shutil (it loads bz2 and lzma).
     if not os.path.splitext(cmd)[1]:
         cmd += ".exe"
     check = _is_file
@@ -83,8 +82,8 @@ def on_path_all(cmd: str, folders: list[str] | None = None):
 
 
 def _answered(pending: list, deadline: float):
-    """The files of `pending` whose probe answered yes by `deadline`, in order; the roots of those that
-    did not answer go to _unanswered. Empties `pending`."""
+    # The files of `pending` whose probe answered yes by `deadline`, in order; the roots of those that
+    # did not answer go to _unanswered. Empties `pending`.
     import time
     for f, root, probe in pending:
         if probe[0].acquire(timeout=max(0.0, deadline - time.monotonic())):
@@ -96,7 +95,7 @@ def _answered(pending: list, deadline: float):
 
 
 def _probe(f: str, check) -> list:
-    """check(f) on a thread: [lock released once answered, answer]. No thread to be had: answered no."""
+    # check(f) on a thread: [lock released once answered, answer]. No thread to be had: answered no.
     import _thread  # (not threading: commands load no threading)
     lock = _thread.allocate_lock()
     lock.acquire()
@@ -115,40 +114,40 @@ def _probe(f: str, check) -> list:
 
 
 def on_path(cmd: str, folders: list[str] | None = None) -> str | None:
-    """The first `cmd` of on_path_all, or None."""
+    # The first `cmd` of on_path_all, or None.
     return next(on_path_all(cmd, folders), None)
 
 
 def same_command(got, want: str) -> bool:
-    """`got` (a stored command line or shortcut arguments) runs what `want` does: paths in any letter
-    case (abspath(__file__) keeps the case the repo path was typed in), the flags exactly. Not a
-    string (a Run value of another registry type): not the same."""
+    # `got` (a stored command line or shortcut arguments) runs what `want` does: paths in any letter
+    # case (abspath(__file__) keeps the case the repo path was typed in), the flags exactly. Not a
+    # string (a Run value of another registry type): not the same.
     return got == want or (isinstance(got, str) and os.path.normcase(got) == os.path.normcase(want)
                            and f" {' '.join(FLAGS)} " in f" {got} ")
 
 
 def pythonw_command() -> str:
-    """The full path of the running Python's pythonw.exe (no pythonw.exe there: sys.executable), never a
-    bare "pythonw": no PATH decides which Python runs."""
+    # The full path of the running Python's pythonw.exe (no pythonw.exe there: sys.executable), never a
+    # bare "pythonw": no PATH decides which Python runs.
     own = os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "pythonw.exe")
     return own if os.path.exists(own) else sys.executable
 
 
 def windowless() -> bool:
-    """This Python has a pythonw.exe (or is one): what Start With Windows needs where .pyw files open
-    with no Python."""
+    # This Python has a pythonw.exe (or is one): what Start With Windows needs where .pyw files open
+    # with no Python.
     here = os.path.dirname(os.path.abspath(sys.executable))
     return os.path.exists(os.path.join(here, "pythonw.exe")) or \
         os.path.basename(sys.executable).lower() == "pythonw.exe"
 
 
 def app_command() -> list[str]:
-    """The command that runs the app (no console window)."""
+    # The command that runs the app (no console window).
     return [pythonw_command(), *FLAGS, LAUNCHER]
 
 
 def launcher_args() -> str:
-    """The arguments after the Python executable, as one string (shortcuts with a Python target)."""
+    # The arguments after the Python executable, as one string (shortcuts with a Python target).
     return f'{" ".join(FLAGS)} "{LAUNCHER}"'
 
 
@@ -165,7 +164,7 @@ _assoc = None  # AssocQueryStringW, declared on first use
 
 
 def pyw_program() -> str:
-    """The program the .pyw file association runs ("" when there is none)."""
+    # The program the .pyw file association runs ("" when there is none).
     global _assoc
     import ctypes
     from . import native as N
@@ -180,17 +179,17 @@ def pyw_program() -> str:
 
 
 def pyw_opens() -> bool:
-    """.pyw files open with a Python here: the association's program is the Python launcher pyw.exe
-    or a pythonw.exe, and it exists."""
+    # .pyw files open with a Python here: the association's program is the Python launcher pyw.exe
+    # or a pythonw.exe, and it exists.
     exe = pyw_program()
     return os.path.basename(exe).lower() in PYW_PROGRAMS and os.path.isfile(exe)
 
 
 def target() -> tuple[str, str]:
-    """(target, arguments) of the Startup shortcut: DisplayDesktop.pyw by full path with no
-    arguments when .pyw files open with a Python here, else this Python's pythonw.exe by full path
-    with the launch flags. Neither (a console python.exe would open a console window at every
-    sign-in): OSError."""
+    # (target, arguments) of the Startup shortcut: DisplayDesktop.pyw by full path with no
+    # arguments when .pyw files open with a Python here, else this Python's pythonw.exe by full path
+    # with the launch flags. Neither (a console python.exe would open a console window at every
+    # sign-in): OSError.
     if pyw_opens():
         return LAUNCHER, ""
     if windowless():
@@ -199,7 +198,7 @@ def target() -> tuple[str, str]:
 
 
 def path() -> str:
-    """The Startup-folder shortcut (OSError: Windows names no Startup folder)."""
+    # The Startup-folder shortcut (OSError: Windows names no Startup folder).
     from . import shortcut
     return os.path.join(shortcut.folder(CSIDL_STARTUP), LNK)
 
@@ -212,7 +211,7 @@ def exists() -> bool:
 
 
 def _value(key: str, name: str):
-    """The data of value `name` under HKCU\\`key`, None when there is no such value (no data: b"")."""
+    # The data of value `name` under HKCU\`key`, None when there is no such value (no data: b"").
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
             value = winreg.QueryValueEx(k, name)[0]
@@ -230,8 +229,8 @@ def _delete(key: str, name: str) -> None:
 
 
 def _turned_off(key: str, name: str) -> bool:
-    """StartupApproved: a first byte that is odd (01 from the Startup apps page, 03/07 from others)
-    = off; even, or no value = on."""
+    # StartupApproved: a first byte that is odd (01 from the Startup apps page, 03/07 from others)
+    # = off; even, or no value = on.
     v = _value(key, name)
     return isinstance(v, bytes) and len(v) > 0 and v[0] & 1 == 1
 
@@ -273,13 +272,13 @@ def follow_auto_restore(on: bool) -> bool:
 
 
 def has_run_value() -> bool:
-    """Older versions' HKCU Run value is there (refresh() moves it to the shortcut)."""
+    # Older versions' HKCU Run value is there (refresh() moves it to the shortcut).
     return _value(RUN_KEY, VALUE_NAME) is not None
 
 
 def state(want: tuple[str, str] | None = None) -> str:
-    """"off", "on", or "outdated" (on, but the shortcut no longer opens this copy as target() would).
-    `want`: target() when the caller has it already."""
+    # "off", "on", or "outdated" (on, but the shortcut no longer opens this copy as target() would).
+    # `want`: target() when the caller has it already.
     if not is_enabled():
         return "off"
     from . import shortcut
@@ -296,10 +295,10 @@ def _drop_run() -> None:
 
 
 def set_enabled(enabled: bool, want: tuple[str, str] | None = None) -> bool:
-    """Writes (or rewrites) or deletes the Startup shortcut, then deletes its StartupApproved value
-    (on: clears an off mark of the Startup apps page) and older versions' Run value. Returns the
-    resulting state. On without a target() (nothing that runs without a console window): refused,
-    nothing changed. The shortcut can't be written or deleted: OSError. `want`: as for state()."""
+    # Writes (or rewrites) or deletes the Startup shortcut, then deletes its StartupApproved value
+    # (on: clears an off mark of the Startup apps page) and older versions' Run value. Returns the
+    # resulting state. On without a target() (nothing that runs without a console window): refused,
+    # nothing changed. The shortcut can't be written or deleted: OSError. `want`: as for state().
     if not can_manage():
         return is_enabled()
     from . import shortcut
@@ -319,10 +318,10 @@ def set_enabled(enabled: bool, want: tuple[str, str] | None = None) -> bool:
 
 
 def refresh() -> None:
-    """At launch. Older versions' Run value: not turned off on the Startup apps page → the shortcut is
-    made; the Run value and its StartupApproved value are deleted either way (kept only when the
-    shortcut can't be made). Then a shortcut that is on but outdated (folder moved, association
-    gone or back) is rewritten. Never raises."""
+    # At launch. Older versions' Run value: not turned off on the Startup apps page → the shortcut is
+    # made; the Run value and its StartupApproved value are deleted either way (kept only when the
+    # shortcut can't be made). Then a shortcut that is on but outdated (folder moved, association
+    # gone or back) is rewritten. Never raises.
     if not can_manage():
         return
     try:

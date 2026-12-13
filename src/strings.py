@@ -1,5 +1,5 @@
-"""User-interface text. The app is English-only; strings live here so wording stays in one place.
-t(key) returns the text (or the key itself if it is missing); f(key, *args) formats it."""
+# User-interface text. The app is English-only; strings live here so wording stays in one place.
+# t(key) returns the text (or the key itself if it is missing); f(key, *args) formats it.
 
 _TEXT = {
     "tray.tooltip": "DisplayDesktop",
@@ -206,8 +206,8 @@ ERROR_STEPS = 4  # the last code steps an error message shows
 
 
 def error_text(exc: BaseException) -> str:
-    """An error for a message box: its type and text, then where it happened (the last steps:
-    file, line, function), so a report says where to look. Ctrl+C in the box copies it all."""
+    # An error for a message box: its type and text, then where it happened (the last steps:
+    # file, line, function), so a report says where to look. Ctrl+C in the box copies it all.
     import traceback
     from . import __version__
     lines = [f"{type(exc).__name__}: {exc}"]

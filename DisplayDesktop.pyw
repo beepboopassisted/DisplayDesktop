@@ -1,9 +1,8 @@
-"""DisplayDesktop launcher. Works from any folder and with any Python 3.10+:
-
-    pythonw DisplayDesktop.pyw          run the app (this is what double-clicking it does)
-    python  DisplayDesktop.pyw status   a command (start, stop, restart, status, enable-startup,
-                                       disable-startup); run.cmd does this for you
-"""
+# DisplayDesktop launcher. Works from any folder and with any Python 3.10+:
+#
+# pythonw DisplayDesktop.pyw          run the app (this is what double-clicking it does)
+# python  DisplayDesktop.pyw stop     a command (start, stop, restart, recovery; cli.py); run.cmd does this
+#                                    for you
 import os
 import sys
 

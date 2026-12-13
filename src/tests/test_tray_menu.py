@@ -1,5 +1,5 @@
-"""The tray menu: built without showing it (the Win32 menu calls are replaced), and each item's command
-runs the right action."""
+# The tray menu: built without showing it (the Win32 menu calls are replaced), and each item's command
+# runs the right action.
 from __future__ import annotations
 
 import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
@@ -15,8 +15,8 @@ from src import tray as T
 
 class TrayMenu(unittest.TestCase):
     def build(self, chosen: int = 0):
-        """Runs TrayApp.show_menu on a stand-in app; returns the appended items, the commands run and
-        the app (its menu painter is a stand-in)."""
+        # Runs TrayApp.show_menu on a stand-in app; returns the appended items, the commands run and
+        # the app (its menu painter is a stand-in).
         items, ran = [], []
         app = SimpleNamespace(hwnd=0, run_command=ran.append, _menu_painter=None)
         with mock.patch.object(T.G, "CreatePopupMenu", return_value=1),                 mock.patch.object(T.G, "AppendMenuW", side_effect=lambda m, fl, i, s: items.append((fl, i, s)) or 1),                 mock.patch.object(T.G, "TrackPopupMenu", return_value=chosen),                 mock.patch.object(T.G, "SetForegroundWindow"), mock.patch.object(T.G, "PostMessageW"),                 mock.patch.object(T.G, "DestroyMenu"), mock.patch.object(T.N, "cursor_pos", return_value=(0, 0)),                 mock.patch.object(T.TM, "MenuPainter") as painter:
@@ -94,8 +94,8 @@ class TrayMenu(unittest.TestCase):
         app.exit.assert_called_once_with()
 
     def order_of(self, run, during_box=None):
-        """Runs an exit path on a stand-in app; returns what happened, in order. `during_box(app)`
-        runs while the error message is open (its message loop still delivers timers and keys)."""
+        # Runs an exit path on a stand-in app; returns what happened, in order. `during_box(app)`
+        # runs while the error message is open (its message loop still delivers timers and keys).
         calls = []
         mgr = mock.Mock()
         mgr.ended = False
@@ -168,8 +168,8 @@ class TrayMenu(unittest.TestCase):
         self.assertEqual(calls.count("snapshot"), 1, "the restored state is never recorded over the snapshot")
 
     def test_an_error_while_exiting_still_shows_the_windows_before_the_error_message(self):
-        """Exit closes the Overview; an error in its WM_DESTROY reaches on_fatal (gui._dispatch) while
-        exit() is still in its first steps, before the snapshot and before the windows are shown."""
+        # Exit closes the Overview; an error in its WM_DESTROY reaches on_fatal (gui._dispatch) while
+        # exit() is still in its first steps, before the snapshot and before the windows are shown.
         holder = {}
 
         class FailingOverview:
@@ -468,8 +468,8 @@ class TrayMenu(unittest.TestCase):
 
 
 class TrayStartup(unittest.TestCase):
-    """TrayApp.__init__ with every Win32 step replaced: the order of the steps and what a failure
-    after the first sync does (nothing real is created)."""
+    # TrayApp.__init__ with every Win32 step replaced: the order of the steps and what a failure
+    # after the first sync does (nothing real is created).
 
     def start(self, fail_after_sync: bool = False, error_during_sync: bool = False, unreachable=None,
               recovery_quit: bool = False, values=None):
@@ -589,8 +589,8 @@ class TrayStartup(unittest.TestCase):
 
 
 class OpeningWindows(unittest.TestCase):
-    """The overview and Settings while Windows reports no display, and the overview counting as
-    open while it builds (building it syncs, which can switch desktops)."""
+    # The overview and Settings while Windows reports no display, and the overview counting as
+    # open while it builds (building it syncs, which can switch desktops).
 
     def tearDown(self):
         T.Overview._open = None
@@ -627,9 +627,9 @@ class OpeningWindows(unittest.TestCase):
 
 
 class RestoreList(unittest.TestCase):
-    """Restore Hidden Windows' list, built without showing the dialog (never on screen): every window in
-    order with its title and program, each process asked for its program once, and a scroll bar once it
-    holds more than fits (it is filled with redraw off, then on again)."""
+    # Restore Hidden Windows' list, built without showing the dialog (never on screen): every window in
+    # order with its title and program, each process asked for its program once, and a scroll bar once it
+    # holds more than fits (it is filled with redraw off, then on again).
 
     def test_every_window_listed_and_each_program_read_once(self):
         import ctypes
@@ -660,12 +660,12 @@ class RestoreList(unittest.TestCase):
 
 
 class LazyUi(unittest.TestCase):
-    """The Overview, Settings and the dialogs are imported only when first opened; an ending (sync
-    ticks, closing what is open) never imports them, and tray.<Name> still gives each class. The app's
-    start loads neither typing nor dataclasses (with what they import: ~1 MB), nor hashlib/OpenSSL,
-    shutil (bz2, lzma), uuid, bcrypt.dll or crypt32.dll (only Encrypt Settings and a move need them),
-    nor pdh.dll (nothing uses it now); opening the UI loads neither typing
-    nor dataclasses either (kept for the rest of the run)."""
+    # The Overview, Settings and the dialogs are imported only when first opened; an ending (sync
+    # ticks, closing what is open) never imports them, and tray.<Name> still gives each class. The app's
+    # start loads neither typing nor dataclasses (with what they import: ~1 MB), nor hashlib/OpenSSL,
+    # shutil (bz2, lzma), uuid, bcrypt.dll or crypt32.dll (only Encrypt Settings and a move need them),
+    # nor pdh.dll (nothing uses it now); opening the UI loads neither typing
+    # nor dataclasses either (kept for the rest of the run).
 
     def test_loaded_on_first_use_only(self):
         import os

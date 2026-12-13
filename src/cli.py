@@ -1,13 +1,4 @@
-"""Commands for running DisplayDesktop from source (what run.cmd passes on):
-
-    start            start it in the tray (pythonw: no console window) and confirm it is running
-    stop             restore every hidden window and exit (never kills it)
-    restart          stop, then start
-    recovery         Recovery: what is wrong with each settings file, Restore Hidden Windows,
-                     Recreate Files, Quit (opened in the running copy, or started with it first)
-
-Command names are not case-sensitive and dashes are optional (--Recovery works too).
-"""
+# DisplayDesktop's commands from source (what run.cmd passes on): USAGE, also printed for an unknown command.
 from __future__ import annotations
 
 import ctypes
@@ -17,6 +8,17 @@ import time
 from . import native as N
 from . import startup
 from .app import MUTEX_NAME, RECOVERY_ARG, WaitForSingleObject, signal_quit
+
+USAGE = """Commands for running DisplayDesktop from source (what run.cmd passes on):
+
+    start            start it in the tray (pythonw: no console window) and confirm it is running
+    stop             restore every hidden window and exit (never kills it)
+    restart          stop, then start
+    recovery         Recovery: what is wrong with each settings file, Restore Hidden Windows,
+                     Recreate Files, Quit (opened in the running copy, or started with it first)
+
+Command names are not case-sensitive and dashes are optional (--Recovery works too).
+"""
 
 MAIN_CLASS = "DisplayDesktop.Main"
 RECOVERY_MESSAGE = 0x8000 + 7  # tray.WM_APP_RECOVERY (WM_APP + 7; not imported: commands never load the GUI)
@@ -35,7 +37,7 @@ def normalize(arg: str) -> str:
 
 
 def is_running() -> bool:
-    """The single-instance mutex is the only proof that DisplayDesktop runs."""
+    # The single-instance mutex is the only proof that DisplayDesktop runs.
     h = _OpenMutexW(SYNCHRONIZE, False, MUTEX_NAME)
     if h:
         N.CloseHandle(h)
@@ -139,8 +141,8 @@ def stop() -> int:
 
 
 def recovery() -> int:
-    """Recovery: opened in the running copy, or the app is started with it first (before
-    anything is read or hidden)."""
+    # Recovery: opened in the running copy, or the app is started with it first (before
+    # anything is read or hidden).
     if not is_running():
         return start(recovery=True)
     hwnd = _main_window()
@@ -184,5 +186,5 @@ def run(command: str) -> int:
         return stop() or start()
     if cmd == "recovery":
         return recovery()
-    print(f"Unknown command: {command}\n\n{__doc__.strip()}")
+    print(f"Unknown command: {command}\n\n{USAGE.strip()}")
     return 2

@@ -1,12 +1,11 @@
-"""The desktop each monitor showed last (showing.json), remembered automatically whenever the user
-changes it (switching, opening a desktop, moving a desktop, "Clear Desktops"). When DisplayDesktop
-starts, or a monitor is attached, that monitor goes back to this desktop as soon as it has windows.
-
-This is separate from the saved desktops (layout.json): "Save" stores its own copy of what
-each monitor shows, "Load" uses that copy, and neither ever changes this file.
-Kept per display setup, by display name, like layout.json and places.json:
-{"Setups": [{"Displays": [...], "Showing": {name: desktop}}]}.
-"""
+# The desktop each monitor showed last (showing.json), remembered automatically whenever the user
+# changes it (switching, opening a desktop, moving a desktop, "Clear Desktops"). When DisplayDesktop
+# starts, or a monitor is attached, that monitor goes back to this desktop as soon as it has windows.
+#
+# This is separate from the saved desktops (layout.json): "Save" stores its own copy of what
+# each monitor shows, "Load" uses that copy, and neither ever changes this file.
+# Kept per display setup, by display name, like layout.json and places.json:
+# {"Setups": [{"Displays": [...], "Showing": {name: desktop}}]}.
 from __future__ import annotations
 
 import os
@@ -31,8 +30,8 @@ class LastShown:
         return late
 
     def _read(self) -> None:
-        """Reads the file. One that is there but can't be read now (held, offline) is read again
-        before the next write, and never written over until it is."""
+        # Reads the file. One that is there but can't be read now (held, offline) is read again
+        # before the next write, and never written over until it is.
         try:
             if not os.path.exists(self._file):
                 folder = os.path.dirname(self._file)  # (offline: can't tell; gone from a drive that answers: none)
@@ -56,23 +55,23 @@ class LastShown:
         self._unread = False  # (another folder: what this run remembers is written there)
 
     def write_now(self) -> None:
-        """After a move: what this run remembers is written to the new folder, merged into what is
-        there (this run's values win; a file not readable yet is written once it is)."""
+        # After a move: what this run remembers is written to the new folder, merged into what is
+        # there (this run's values win; a file not readable yet is written once it is).
         self._read()
         if any(self._all.values()):
             self._write()
 
     def use_setup(self, setup: tuple) -> None:
-        """The displays attached now (layout.setup_key): get/set are that setup's."""
+        # The displays attached now (layout.setup_key): get/set are that setup's.
         self._setup = setup
         self._showing = self._all.setdefault(setup, {})
 
     def get(self, display: str) -> int | None:
-        """The desktop index the display showed last in the setup in use, if known."""
+        # The desktop index the display showed last in the setup in use, if known.
         return self._showing.get(display) if display else None
 
     def set(self, display: str, desktop: int) -> None:
-        """Remembers what the display shows now; writes the file only when it changed."""
+        # Remembers what the display shows now; writes the file only when it changed.
         if not display or self._showing.get(display) == desktop:
             return
         self._showing[display] = desktop
@@ -95,7 +94,7 @@ class LastShown:
         self._dirty = not write_json(self._file, {"Setups": setups})
 
     def flush(self) -> None:
-        """A write that failed (the folder paused or briefly unwritable) is made again (every sync)."""
+        # A write that failed (the folder paused or briefly unwritable) is made again (every sync).
         if getattr(self, "_dirty", False):
             if paths.write_due(self._file):
                 self._write()

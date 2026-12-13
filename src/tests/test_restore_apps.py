@@ -1,6 +1,6 @@
-"""Auto-Restore Applications: places.json records each window's command line and packaged app
-id; after a Windows restart (never after a restart of DisplayDesktop alone) the apps that were open
-start again, once, RELAUNCH_AFTER_MS after the start. No real program is ever started."""
+# Auto-Restore Applications: places.json records each window's command line and packaged app
+# id; after a Windows restart (never after a restart of DisplayDesktop alone) the apps that were open
+# start again, once, RELAUNCH_AFTER_MS after the start. No real program is ever started.
 from __future__ import annotations
 
 import winlogon_guard  # (never Windows' real "restart apps" option)
@@ -72,9 +72,9 @@ class Base(unittest.TestCase):
             return json.load(fh)
 
     def run_then_reboot(self, *, reboot=True):
-        """A session with these windows: alpha twice in one process and once in another, beta, a Store
-        app in two windows, a Store app whose id is unknown, an elevated program (no command line) and
-        a program whose file is gone. Then every exit's last record, and the computer restarts."""
+        # A session with these windows: alpha twice in one process and once in another, beta, a Store
+        # app in two windows, a Store app whose id is unknown, an elevated program (no command line) and
+        # a program whose file is gone. Then every exit's last record, and the computer restarts.
         self.open("Alpha 1", self.alpha, 101, cmd=f'"{self.alpha}" --one')
         self.open("Alpha 2", self.alpha, 101)  # (same process)
         self.open("Alpha 3", self.alpha, 103, cmd=f'"{self.alpha}" --three')
@@ -172,7 +172,7 @@ class AppsToRestart(Base):
 
 class Relaunch(Base):
     def relaunch(self, m, *, test_mode=False, ms=DM.RELAUNCH_AFTER_MS):
-        """Syncs until RELAUNCH_AFTER_MS after the start; returns the Popen calls."""
+        # Syncs until RELAUNCH_AFTER_MS after the start; returns the Popen calls.
         with mock.patch("subprocess.Popen") as popen, mock.patch.object(DM.paths, "is_test_mode",
                                                                        return_value=test_mode):
             m.sync()
@@ -396,9 +396,9 @@ class StoreAppWindows(Base):
 
 
 class AppPlacesItsOwnWindows(Base):
-    """A browser restoring its own session moves its windows (and shows them) a moment after they open,
-    after DisplayDesktop put them back: they are put back again, so every one of them ends in its place,
-    not only the first ones."""
+    # A browser restoring its own session moves its windows (and shows them) a moment after they open,
+    # after DisplayDesktop put them back: they are put back again, so every one of them ends in its place,
+    # not only the first ones.
     DEV = r"\\.\DISPLAY1"
     RECTS = [(100, 100, 700, 600), (200, 150, 800, 650), (300, 200, 900, 700)]
     SETTLE = None
@@ -438,7 +438,7 @@ class AppPlacesItsOwnWindows(Base):
         return out
 
     def app_restores_its_session(self, shift=0):
-        """The app puts each window where its own session had it, and shows them all."""
+        # The app puts each window where its own session had it, and shows them all.
         for i, h in enumerate(self.new):
             self.win.windows[h].rect = (600 + 10 * i + shift, 300, 1300 + 10 * i + shift, 800)
             self.win.windows[h].visible = True
@@ -491,7 +491,7 @@ class AppPlacesItsOwnWindows(Base):
 
 
 class AppPlacesItsOwnWindowsSlowly(AppPlacesItsOwnWindows):
-    """The longest time from the settings: a window its app moves 2.5 s after its placement is still put back."""
+    # The longest time from the settings: a window its app moves 2.5 s after its placement is still put back.
     SETTLE = 3000
 
     def test_still_put_back_after_two_and_a_half_seconds(self):
@@ -502,9 +502,9 @@ class AppPlacesItsOwnWindowsSlowly(AppPlacesItsOwnWindows):
 
 
 class ShutdownKinds(Relaunch):
-    """Every way Windows ends the session counts: a full restart (uptime from 0), a shutdown with Fast
-    Startup (uptime goes on: only the sign-in is new), a sign-out; and the displays attached at the
-    next sign-in may differ (a monitor still waking up, other Remote Desktop displays)."""
+    # Every way Windows ends the session counts: a full restart (uptime from 0), a shutdown with Fast
+    # Startup (uptime goes on: only the sign-in is new), a sign-out; and the displays attached at the
+    # next sign-in may differ (a monitor still waking up, other Remote Desktop displays).
     EXPECTED = None
 
     def setUp(self):
@@ -512,8 +512,8 @@ class ShutdownKinds(Relaunch):
         self.EXPECTED = sorted([f'"{self.alpha}" --one', f'"{self.alpha}" --three', f'"{self.beta}"'])
 
     def fast_startup_shutdown(self):
-        """The apps close with the session, DisplayDesktop's last record is written, the kernel is
-        resumed at the next power-on (uptime and the clock go on), and the user signs in again."""
+        # The apps close with the session, DisplayDesktop's last record is written, the kernel is
+        # resumed at the next power-on (uptime and the clock go on), and the user signs in again.
         m = self.run_then_reboot(reboot=False)
         for h in list(self.win.windows):
             self.win.close(h)

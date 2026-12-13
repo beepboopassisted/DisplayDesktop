@@ -1,5 +1,5 @@
-"""Display setups: places, desktops and shown desktops kept per set of attached displays (by display
-name), applied when displays are attached or detached; nothing vanishes on the way."""
+# Display setups: places, desktops and shown desktops kept per set of attached displays (by display
+# name), applied when displays are attached or detached; nothing vanishes on the way.
 from __future__ import annotations
 
 import json
@@ -134,7 +134,7 @@ class Files(Base):
         self.assertEqual(paths.read_json(os.path.join(self.dir, "display.desktop.settings.json")), {"UseGpu": False})
 
     def format_2(self, name):
-        """A format 2 file of two setups whose windows have title parts (matched by title then)."""
+        # A format 2 file of two setups whose windows have title parts (matched by title then).
         def window(left):
             return {"Exe": r"C:\Apps\app.exe", "Class": "AppWindow", "Display": "MON-A", "Left": left,
                     "TitleParts": ["AB12", "CD34"]}
@@ -248,7 +248,7 @@ class Attach(Base):
 
 class NothingVanishes(Base):
     def arrange(self):
-        """Display 2 shows its desktop 2 (c); b is on its desktop 1. Then display 2 is detached."""
+        # Display 2 shows its desktop 2 (c); b is on its desktop 1. Then display 2 is detached.
         self.win.add("A", 0)
         b = self.win.add("B", 1, rect=B_RECT)
         m = self.manager()

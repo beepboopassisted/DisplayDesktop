@@ -1,4 +1,4 @@
-"""Entry point: single instance, `--quit`, `--recovery`, crash safety, message loop."""
+# Entry point: single instance, `--quit`, `--recovery`, crash safety, message loop.
 from __future__ import annotations
 
 import atexit
@@ -33,7 +33,7 @@ class _SECURITY_ATTRIBUTES(ctypes.Structure):
 
 
 # The mutex and the quit event: an elevated copy's are opened by the same user's normal console too
-# (`run stop`, `status`, `--quit`): full access for SYSTEM, administrators and this user only (`{0}`:
+# (`run stop`, `run start`'s running check, `--quit`): full access for SYSTEM, administrators and this user only (`{0}`:
 # the user's SID, never other accounts in the session; full, so a new copy can open one an ending copy
 # still holds); a medium integrity label (a high one's default would refuse a normal process)
 _SHARED_SDDL = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;{0})S:(ML;;NW;;;ME)"
@@ -44,7 +44,7 @@ _advapi = None
 
 
 def _advapi32():
-    """advapi32.dll from System32 (native._load), loaded once."""
+    # advapi32.dll from System32 (native._load), loaded once.
     global _advapi
     if _advapi is None:
         _advapi = N._load("advapi32.dll")
@@ -52,7 +52,7 @@ def _advapi32():
 
 
 def _user_sid() -> str | None:
-    """This process's user SID as a string (S-1-5-21-...), or None."""
+    # This process's user SID as a string (S-1-5-21-...), or None.
     advapi = _advapi32()
     open_token = N._f(advapi, "OpenProcessToken", N.BOOL, N.H, N.DWORD, ctypes.POINTER(N.H))
     token_info = N._f(advapi, "GetTokenInformation", N.BOOL, N.H, ctypes.c_int, ctypes.c_void_p, N.DWORD,
@@ -79,7 +79,7 @@ def _user_sid() -> str | None:
 
 
 def shared_attributes():
-    """SECURITY_ATTRIBUTES for the mutex and the quit event (None if Windows refuses: the default)."""
+    # SECURITY_ATTRIBUTES for the mutex and the quit event (None if Windows refuses: the default).
     global _shared
     if _shared is None:
         sid = _user_sid()
@@ -96,8 +96,8 @@ def shared_attributes():
 
 
 def signal_quit() -> bool:
-    """Sets the quit event of a running copy (it then restores its windows and exits).
-    Returns False if no copy was running."""
+    # Sets the quit event of a running copy (it then restores its windows and exits).
+    # Returns False if no copy was running.
     ev = _OpenEventW(EVENT_MODIFY_STATE, False, QUIT_EVENT_NAME)
     if not ev:
         return False
@@ -109,8 +109,8 @@ def signal_quit() -> bool:
 
 
 def quit_running_instance() -> bool:
-    """Asks a running copy to restore its hidden windows and exit, and waits (up to 10 s) for it.
-    Returns False if no copy was running."""
+    # Asks a running copy to restore its hidden windows and exit, and waits (up to 10 s) for it.
+    # Returns False if no copy was running.
     if not signal_quit():
         return False
     # (opened, never created: SYNCHRONIZE + MUTANT_MODIFY_STATE, what an elevated copy's grants a normal one)
@@ -125,9 +125,9 @@ def quit_running_instance() -> bool:
 
 
 def make_thread_excepthook(get_app, quit_message: int):
-    """threading.excepthook for the app: an error in a background thread is logged (traceback in
-    the console) and the app quits through its UI thread, which restores the windows. Before the
-    app exists, Python's own hook prints it."""
+    # threading.excepthook for the app: an error in a background thread is logged (traceback in
+    # the console) and the app quits through its UI thread, which restores the windows. Before the
+    # app exists, Python's own hook prints it.
     import threading
     from . import gui as G
 
@@ -156,9 +156,9 @@ RECOVERY_ARG = "--recovery"
 
 
 def main(argv: list[str] | None = None) -> int:
-    """No arguments: run the app. `--recovery`: run it, Recovery first (cli `recovery` starts it
-    so). `--quit`: ask a running copy to exit (silently). Anything else is a command for running from
-    source (see cli.py), e.g. `start`, `stop`, `status`, `recovery`."""
+    # No arguments: run the app. `--recovery`: run it, Recovery first (cli `recovery` starts it
+    # so). `--quit`: ask a running copy to exit (silently). Anything else is a command for running from
+    # source (see cli.py): `start`, `stop`, `restart`, `recovery`.
     argv = sys.argv[1:] if argv is None else argv
     N.enable_per_monitor_dpi()  # before any window exists
 

@@ -1,4 +1,4 @@
-"""Recovery's report (recovery.py): every data file with what is wrong with it, in words."""
+# Recovery's report (recovery.py): every data file with what is wrong with it, in words.
 from __future__ import annotations
 
 import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
@@ -116,8 +116,8 @@ class Report(unittest.TestCase):
 
 
 class RecreateButton(unittest.TestCase):
-    """Recovery's Recreate Files asks first (Yes/No, No the default); only Yes recreates (the result
-    "recreate": tray.recreate_files). Driven without a window: its button's WM_COMMAND."""
+    # Recovery's Recreate Files asks first (Yes/No, No the default); only Yes recreates (the result
+    # "recreate": tray.recreate_files). Driven without a window: its button's WM_COMMAND.
 
     def click(self, answer, hwnd=1):
         from src import gui as G

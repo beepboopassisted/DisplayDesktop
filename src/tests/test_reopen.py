@@ -1,5 +1,5 @@
-"""A window closed while DisplayDesktop runs: the app's next window with its instance number goes back
-to its display and position (src/reopen.py, DesktopManager._reopen). Simulated Windows (fakes.py)."""
+# A window closed while DisplayDesktop runs: the app's next window with its instance number goes back
+# to its display and position (src/reopen.py, DesktopManager._reopen). Simulated Windows (fakes.py).
 from __future__ import annotations
 
 import shutil
@@ -51,7 +51,7 @@ class Base(unittest.TestCase):
         return m
 
     def step(self, m):
-        """A sync, after positions had time to be recorded (REFRESH_MS)."""
+        # A sync, after positions had time to be recorded (REFRESH_MS).
         self.win.advance(REFRESH_MS)
         m.sync()
 
@@ -69,7 +69,7 @@ class Base(unittest.TestCase):
         return self.win.windows[h].rect
 
     def three(self):
-        """Browser #1 and #2 on display 1, #3 opened on display 1 then dragged to display 2."""
+        # Browser #1 and #2 on display 1, #3 opened on display 1 then dragged to display 2.
         m = self.manager()
         b1 = self.browser(R1)
         b2 = self.browser(R2)
@@ -266,7 +266,7 @@ class States(Base):
         self.assertEqual(self.win.windows[b3].show_cmd, 1, "normal, not minimized")
 
     def on_desktop_2(self):
-        """Browser #1 on display 1's desktop 1, #2 on its desktop 2 (shown), #2 closed, desktop 1 shown."""
+        # Browser #1 on display 1's desktop 1, #2 on its desktop 2 (shown), #2 closed, desktop 1 shown.
         m = self.manager()
         b1 = self.browser(R1)
         b2 = self.browser(R2)

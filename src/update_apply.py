@@ -1,35 +1,34 @@
-"""Finishes Update Now in a process of its own, once the app has quit (selfupdate.start copies this file
-into the update folder and runs it there; it imports nothing of the app, whose files it replaces):
-
-    python -I -S -B update_apply.py <pid> <app folder> <update folder> <app command...>
-    python -I -S -B update_apply.py --elevated <pid> <app folder> <zip> <sha256>   (as administrator)
-    python -I -S -B update_apply.py --restart-after <pid> <app folder> <update folder> <app command...>
-                                                                    (not elevated; the helper's handle on stdin)
-
-<update folder> = <data folder>/.update (never in the app folder). Waits for process <pid> (the app) to end, then
-does what <update folder>/plan.json says ("mode"):
-- "files": puts each new file (<update folder>/new/<path>, listed with the old files to remove) into the app
-  folder, keeping every file it replaces or removes in <update folder>/old/ until all are done (moved, or copied
-  when the two folders are on different drives);
-- "git": fast-forwards the app folder's git clone to the release's commit ("target"; `git merge --ff-only`).
---elevated (the app's own copy of this file, in the protected app folder) works in memory: it reads <zip> ONCE
-(a user program can change the update folder: what is checked is what is installed), refuses it unless its
-SHA-256 is <sha256>, unpacks it (every file inside one top folder, safe paths) and makes the same swap (files
-the release no longer has in OWN_DIRS removed), the replaced files kept in memory until done. It writes nothing
-anywhere but the swapped files (never in the update folder: a link planted there would redirect an
-administrator's writes); its failure is its exit code (ELEVATED_FAILED); only files that couldn't even be put
-back are written, to <app folder>/.update/old. It never starts the app: --restart-after (not elevated) reads the
-helper's process handle from its stdin, waits for it to end, deletes <update folder> (the zip), writes the
-helper's failure there and starts the app (never as administrator, never while the app still runs); nothing on
-stdin: it deletes <update folder> and ends.
-Any failure leaves the old version (the swap puts every file back, a held one tried again for PUT_BACK_S; a
-fast-forward is all or nothing) and the update folder with "updateFailed.txt" (why: the app tells it at its next
-start) and old/ when it holds a file that couldn't be put back (the app puts it back then: selfupdate.put_back);
-everything else in it is deleted, and after a success the whole folder. Then the app is
-started again with <app command> (the new version, or the old one after a failure). An app that doesn't quit
-within WAIT_MS: nothing is touched, no second copy is started ("the app did not quit"); a restarter whose helper
-outlives its wait doesn't start the app either.
-"""
+# Finishes Update Now in a process of its own, once the app has quit (selfupdate.start copies this file
+# into the update folder and runs it there; it imports nothing of the app, whose files it replaces):
+#
+#     python -I -S -B update_apply.py <pid> <app folder> <update folder> <app command...>
+#     python -I -S -B update_apply.py --elevated <pid> <app folder> <zip> <sha256>   (as administrator)
+#     python -I -S -B update_apply.py --restart-after <pid> <app folder> <update folder> <app command...>
+#                                                                     (not elevated; the helper's handle on stdin)
+#
+# <update folder> = <data folder>/.update (never in the app folder). Waits for process <pid> (the app) to end, then
+# does what <update folder>/plan.json says ("mode"):
+# - "files": puts each new file (<update folder>/new/<path>, listed with the old files to remove) into the app
+#   folder, keeping every file it replaces or removes in <update folder>/old/ until all are done (moved, or copied
+#   when the two folders are on different drives);
+# - "git": fast-forwards the app folder's git clone to the release's commit ("target"; `git merge --ff-only`).
+# --elevated (the app's own copy of this file, in the protected app folder) works in memory: it reads <zip> ONCE
+# (a user program can change the update folder: what is checked is what is installed), refuses it unless its
+# SHA-256 is <sha256>, unpacks it (every file inside one top folder, safe paths) and makes the same swap (files
+# the release no longer has in OWN_DIRS removed), the replaced files kept in memory until done. It writes nothing
+# anywhere but the swapped files (never in the update folder: a link planted there would redirect an
+# administrator's writes); its failure is its exit code (ELEVATED_FAILED); only files that couldn't even be put
+# back are written, to <app folder>/.update/old. It never starts the app: --restart-after (not elevated) reads the
+# helper's process handle from its stdin, waits for it to end, deletes <update folder> (the zip), writes the
+# helper's failure there and starts the app (never as administrator, never while the app still runs); nothing on
+# stdin: it deletes <update folder> and ends.
+# Any failure leaves the old version (the swap puts every file back, a held one tried again for PUT_BACK_S; a
+# fast-forward is all or nothing) and the update folder with "updateFailed.txt" (why: the app tells it at its next
+# start) and old/ when it holds a file that couldn't be put back (the app puts it back then: selfupdate.put_back);
+# everything else in it is deleted, and after a success the whole folder. Then the app is
+# started again with <app command> (the new version, or the old one after a failure). An app that doesn't quit
+# within WAIT_MS: nothing is touched, no second copy is started ("the app did not quit"); a restarter whose helper
+# outlives its wait doesn't start the app either.
 import json
 import os
 import sys
@@ -87,12 +86,12 @@ def _kernel32():
 
 
 def _wait(handle, ms: int) -> bool:
-    """True: it ended (WAIT_OBJECT_0); False: timed out or failed."""
+    # True: it ended (WAIT_OBJECT_0); False: timed out or failed.
     return _kernel32().WaitForSingleObject(handle, ms) == 0
 
 
 def wait_for(pid: int, ms: int = WAIT_MS) -> bool:
-    """True once process `pid` has ended (or was gone already); False: still running after `ms`."""
+    # True once process `pid` has ended (or was gone already); False: still running after `ms`.
     k = _kernel32()
     h = k.OpenProcess(0x00100000, 0, pid)  # SYNCHRONIZE (gone already: nothing to wait for)
     if not h:
@@ -104,7 +103,7 @@ def wait_for(pid: int, ms: int = WAIT_MS) -> bool:
 
 
 def _move(src: str, dst: str) -> None:
-    """os.replace, or a copy then a delete when the folders are on different drives."""
+    # os.replace, or a copy then a delete when the folders are on different drives.
     try:
         os.replace(src, dst)
     except OSError as exc:
@@ -190,11 +189,13 @@ def _undo(target: str, keep: str | None) -> None:
 
 
 class Changed(ValueError):
-    """The zip isn't the one the app checked."""
+    # The zip isn't the one the app checked.
+    pass
 
 
 class NotPutBack(OSError):
-    """A swap failed and some old files couldn't be put back: kept in <app folder>/.update/old."""
+    # A swap failed and some old files couldn't be put back: kept in <app folder>/.update/old.
+    pass
 
 
 def _write(target: str, data: bytes) -> None:
@@ -212,8 +213,8 @@ def _write(target: str, data: bytes) -> None:
 
 
 def read_release(zpath: str, sha256: str) -> dict:
-    """{path: bytes} of the release zip at `zpath`, read ONCE: refused (Changed) unless those bytes have
-    `sha256`; ValueError when it isn't safe to unpack or isn't this app's release."""
+    # {path: bytes} of the release zip at `zpath`, read ONCE: refused (Changed) unless those bytes have
+    # `sha256`; ValueError when it isn't safe to unpack or isn't this app's release.
     import hashlib
     import io
     import zipfile
@@ -242,8 +243,8 @@ def read_release(zpath: str, sha256: str) -> dict:
 
 
 def swap_in_memory(folder: str, files: dict, remove: list) -> None:
-    """The swap, old files kept in memory: on any failure every file goes back; those that can't are written to
-    <folder>/.update/old (NotPutBack)."""
+    # The swap, old files kept in memory: on any failure every file goes back; those that can't are written to
+    # <folder>/.update/old (NotPutBack).
     done = []  # (path in the app folder, its old bytes or None: there was none)
     try:
         for rel in remove:
@@ -293,8 +294,8 @@ def _restore(target: str, old: bytes | None) -> None:
 
 
 def apply_elevated(folder: str, zpath: str, sha256: str) -> None:
-    """(As administrator) The release read once and checked against `sha256` (read_release), then swapped in
-    from memory (files the release no longer has in OWN_DIRS removed)."""
+    # (As administrator) The release read once and checked against `sha256` (read_release), then swapped in
+    # from memory (files the release no longer has in OWN_DIRS removed).
     files = read_release(zpath, sha256)
     remove = []
     for own in OWN_DIRS:
@@ -320,13 +321,13 @@ def elevated_exit_code(exc: BaseException) -> int:
 
 
 def elevated_failure(code: int, folder: str) -> str:
-    """The elevated helper's exit code in words."""
+    # The elevated helper's exit code in words.
     return ELEVATED_FAILED.get(code, ELEVATED_FAILED[1]).format(kept=os.path.join(folder, STAGE, "old"))
 
 
 def wait_handle_from_stdin(ms: int) -> tuple:
-    """(--restart-after) The elevated helper's process handle, as a number on stdin, waited for: (True, its exit
-    code) it ended, (False, None) still running after `ms`, (None, None) no handle came (it never started)."""
+    # (--restart-after) The elevated helper's process handle, as a number on stdin, waited for: (True, its exit
+    # code) it ended, (False, None) still running after `ms`, (None, None) no handle came (it never started).
     import ctypes
     k = _kernel32()
     stdin = k.GetStdHandle(ctypes.c_ulong(-10 & 0xFFFFFFFF))  # STD_INPUT_HANDLE
@@ -352,7 +353,7 @@ def wait_handle_from_stdin(ms: int) -> tuple:
 
 
 def apply_git(folder: str, target: str) -> None:
-    """Fast-forwards the clone to `target` (all or nothing: git refuses anything but a fast-forward)."""
+    # Fast-forwards the clone to `target` (all or nothing: git refuses anything but a fast-forward).
     import shutil
     import subprocess
     exe = shutil.which("git")
@@ -371,7 +372,7 @@ def start_app(folder: str, cmd: list) -> None:
 
 
 def _why(exc: BaseException) -> str:
-    """The failure in words (an OSError's text, never "[WinError n]")."""
+    # The failure in words (an OSError's text, never "[WinError n]").
     if isinstance(exc, OSError) and exc.strerror:
         return f"{exc.strerror}: {exc.filename}" if exc.filename else exc.strerror
     return str(exc) or type(exc).__name__

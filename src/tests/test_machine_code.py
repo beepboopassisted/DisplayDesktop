@@ -1,5 +1,5 @@
-"""Machine-code Scan (Settings > Advanced, off by default): the window list made by a few bytes of x64 machine
-code instead of a ctypes callback per window. Same windows, same order; every fallback to the ctypes path."""
+# Machine-code Scan (Settings > Advanced, off by default): the window list made by a few bytes of x64 machine
+# code instead of a ctypes callback per window. Same windows, same order; every fallback to the ctypes path.
 from __future__ import annotations
 
 import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
@@ -17,7 +17,7 @@ from src import settings
 
 
 def same_lists(make_a, make_b, tries=5):
-    """Two live window lists compared: another program may open, close or reorder a window between them."""
+    # Two live window lists compared: another program may open, close or reorder a window between them.
     for _ in range(tries):
         a, b = make_a(), make_b()
         if a == b:
@@ -56,7 +56,7 @@ class EnumWindows(unittest.TestCase):
         self.assertGreaterEqual(N._enum_buf[1], len(slow), "the larger buffer is kept")
 
     def test_a_sign_extended_handle_is_the_same_int_as_everywhere_else(self):
-        """Windows may hand a 64-bit handle sign-extended; every other API (c_ssize_t) reads it negative."""
+        # Windows may hand a 64-bit handle sign-extended; every other API (c_ssize_t) reads it negative.
         self.assertTrue(N.set_machine_code(True))
         handle = -0x7FFFEDCC  # 0xFFFFFFFF80001234
 
@@ -100,8 +100,8 @@ class EnumWindows(unittest.TestCase):
         self.assertEqual(len(used), 1, "only one thread in the machine-code path at a time")
 
     def test_turned_off_between_the_check_and_the_lock(self):
-        """Another thread turns it off after enum_windows saw it on but before it got the lock: the ctypes path,
-        never EnumWindows with a freed (None) callback."""
+        # Another thread turns it off after enum_windows saw it on but before it got the lock: the ctypes path,
+        # never EnumWindows with a freed (None) callback.
         self.assertTrue(N.set_machine_code(True))
         real = N._enum_lock
 
@@ -243,8 +243,8 @@ class Setting(unittest.TestCase):
         self.assertIn("(0 if N.is_x64() else WS_DISABLED)", src[at:at + 200])
 
     def test_the_dialog_fits_a_small_screen(self):
-        """Advanced shown, 100 % scaling: the whole dialog fits a 1280x720 work area (672 px tall: a 48-px
-        taskbar), and it opens never above the work area."""
+        # Advanced shown, 100 % scaling: the whole dialog fits a 1280x720 work area (672 px tall: a 48-px
+        # taskbar), and it opens never above the work area.
         import inspect
         from src import settings_window as SW
         dlg = SimpleNamespace(_s=lambda v: int(round(v)), _dpi=96)
@@ -254,10 +254,11 @@ class Setting(unittest.TestCase):
         self.assertIn("max(t, (t + b - h) // 2)", inspect.getsource(SW.SettingsWindow.__init__))
 
     def test_settings_files_got_a_new_revision(self):
+        import inspect
         from src import paths
         self.assertGreaterEqual(paths.FORMAT, 7)
         self.assertIs(paths.MIGRATIONS[6], paths._from_6)
-        self.assertIn("MachineCode", paths._from_6.__doc__)
+        self.assertIn("MachineCode", inspect.getsource(paths._from_6))
 
     def test_in_the_advanced_box_above_show_console(self):
         import inspect
@@ -287,7 +288,7 @@ class Setting(unittest.TestCase):
         use.assert_called_once_with(True)
 
     def test_applied_at_start_before_the_first_sync(self):
-        """A statement (not text in a comment), before the start's first sync (`self._start()`)."""
+        # A statement (not text in a comment), before the start's first sync (`self._start()`).
         import ast
         import inspect
         import textwrap

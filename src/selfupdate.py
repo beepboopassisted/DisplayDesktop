@@ -1,26 +1,25 @@
-"""Update Now (Check For Updates): replaces this copy with the latest release by itself, one of three ways
-(`mode()`, worked out off the UI thread: the git checks take a moment):
-
-- FILES (a copy it can write): `prepare` downloads the release zip (only this project's zip for that version,
-  update.zip_url; its size as GitHub lists it), checks it (an intact zip, every file inside a DisplayDesktop/
-  folder, safe paths, the launcher there, its version the one wanted), unpacks it into <data folder>/.update/new/
-  and writes the plan (files to put in; files the release no longer has in the folders it owns, to remove).
-- GIT (a git clone on main, no local changes, an origin): `prepare` fetches origin's tags and checks the
-  release's tag holds that version and fast-forwards this clone; the plan is that commit. Another branch,
-  local changes, no git or no fast-forward: the manual download (a developer's copy is never overwritten).
-- ELEVATE (a folder it can't write, e.g. Program Files): only the checked zip in <data folder>/.update; the
-  swap is made by the helper started as administrator (Windows asks once: UAC), which reads the zip once into
-  memory, checks it and unpacks it from there (a user program can change the update folder); the app is
-  started again NOT elevated (a second helper, not elevated, waits for it and tells a failure).
-The update folder is <data folder>/.update (the settings folder), never in the app folder; a failed update
-leaves updateFailed.txt there, told once at the next start (take_failure), which first puts back any old file the
-helper couldn't (put_back: the app reverted from them).
-Nothing in the app folder changes until the app has quit: `start` runs update_apply.py (copied into the
-update folder) in a process of its own and the app quits through its normal exit (every hidden window
-shown); the helper waits for it, swaps the files or fast-forwards (all or nothing) and starts the app again
-(startup.app_command: the same launch command). Settings live in the data folder: never touched.
-A copy whose launcher is missing gets the manual download only.
-"""
+# Update Now (Check For Updates): replaces this copy with the latest release by itself, one of three ways
+# (`mode()`, worked out off the UI thread: the git checks take a moment):
+#
+# - FILES (a copy it can write): `prepare` downloads the release zip (only this project's zip for that version,
+#   update.zip_url; its size as GitHub lists it), checks it (an intact zip, every file inside a DisplayDesktop/
+#   folder, safe paths, the launcher there, its version the one wanted), unpacks it into <data folder>/.update/new/
+#   and writes the plan (files to put in; files the release no longer has in the folders it owns, to remove).
+# - GIT (a git clone on main, no local changes, an origin): `prepare` fetches origin's tags and checks the
+#   release's tag holds that version and fast-forwards this clone; the plan is that commit. Another branch,
+#   local changes, no git or no fast-forward: the manual download (a developer's copy is never overwritten).
+# - ELEVATE (a folder it can't write, e.g. Program Files): only the checked zip in <data folder>/.update; the
+#   swap is made by the helper started as administrator (Windows asks once: UAC), which reads the zip once into
+#   memory, checks it and unpacks it from there (a user program can change the update folder); the app is
+#   started again NOT elevated (a second helper, not elevated, waits for it and tells a failure).
+# The update folder is <data folder>/.update (the settings folder), never in the app folder; a failed update
+# leaves updateFailed.txt there, told once at the next start (take_failure), which first puts back any old file the
+# helper couldn't (put_back: the app reverted from them).
+# Nothing in the app folder changes until the app has quit: `start` runs update_apply.py (copied into the
+# update folder) in a process of its own and the app quits through its normal exit (every hidden window
+# shown); the helper waits for it, swaps the files or fast-forwards (all or nothing) and starts the app again
+# (startup.app_command: the same launch command). Settings live in the data folder: never touched.
+# A copy whose launcher is missing gets the manual download only.
 from __future__ import annotations
 
 import os
@@ -79,7 +78,7 @@ def data_folder() -> str:
 
 
 def git(folder: str, *args: str, timeout: float = 30):
-    """Runs git in `folder` (no console window); the CompletedProcess. OSError: no git, or it hung."""
+    # Runs git in `folder` (no console window); the CompletedProcess. OSError: no git, or it hung.
     import shutil
     import subprocess
     exe = shutil.which("git")
@@ -93,8 +92,8 @@ def git(folder: str, *args: str, timeout: float = 30):
 
 
 def _writable(folder: str) -> str:
-    """"yes"; "denied" (access denied on a local fixed drive: administrator rights fix it); "no" (anything else:
-    a read-only share or medium, a locked file...)."""
+    # "yes"; "denied" (access denied on a local fixed drive: administrator rights fix it); "no" (anything else:
+    # a read-only share or medium, a locked file...).
     probe = os.path.join(folder, f".update-write-test-{os.getpid()}")
     try:
         with open(probe, "wb"):
@@ -114,7 +113,7 @@ def _local_fixed(folder: str) -> bool:
 
 
 def mode(folder: str | None = None) -> tuple[str | None, str | None]:
-    """How this copy updates itself: (FILES / GIT / ELEVATE, None), or (None, why it can't: the manual download)."""
+    # How this copy updates itself: (FILES / GIT / ELEVATE, None), or (None, why it can't: the manual download).
     folder = folder or app_folder()
     if not os.path.isfile(os.path.join(folder, f"{PRODUCT}.pyw")):
         return None, "its files are not where they should be"
@@ -140,7 +139,7 @@ def mode(folder: str | None = None) -> tuple[str | None, str | None]:
 
 
 def why_not(folder: str | None = None) -> str | None:
-    """Why this copy can't update itself (None: it can, one way or another)."""
+    # Why this copy can't update itself (None: it can, one way or another).
     return mode(folder)[1]
 
 
@@ -159,8 +158,8 @@ def _version_in(init_text: str) -> str | None:
 
 
 def check_zip(path: str, version: str) -> list[str]:
-    """The release zip's files (paths inside its DisplayDesktop/ folder, "/" separated). ValueError
-    when it isn't this project's release `version` or isn't safe to unpack."""
+    # The release zip's files (paths inside its DisplayDesktop/ folder, "/" separated). ValueError
+    # when it isn't this project's release `version` or isn't safe to unpack.
     import zipfile
     try:
         z = zipfile.ZipFile(path)
@@ -190,8 +189,8 @@ def check_zip(path: str, version: str) -> list[str]:
 
 
 def plan(folder: str, rels: list[str]) -> dict:
-    """What the swap does: every file of the release in, and the files of the folders the release owns
-    (OWN_DIRS) that it no longer has out (old code must not stay behind). Other files stay."""
+    # What the swap does: every file of the release in, and the files of the folders the release owns
+    # (OWN_DIRS) that it no longer has out (old code must not stay behind). Other files stay.
     have = set(rels)
     remove = []
     for top in OWN_DIRS:
@@ -206,7 +205,7 @@ def plan(folder: str, rels: list[str]) -> dict:
 
 
 def stage_folder() -> str:
-    """The update folder: <data folder>/.update (never in the app folder)."""
+    # The update folder: <data folder>/.update (never in the app folder).
     return os.path.join(data_folder(), STAGE)
 
 
@@ -479,16 +478,17 @@ def _own_script() -> str:
 
 
 def helper_command(stage: str, pid: int | None = None) -> list[str]:
-    """(FILES / GIT) The process that finishes the update: update_apply.py from the update folder (never the
-    app's own copy, which it replaces), told this process, the app folder and how to start the app again."""
+    # (FILES / GIT) The process that finishes the update: update_apply.py from the update folder (never the
+    # app's own copy, which it replaces), told this process, the app folder and how to start the app again.
     from . import startup
     return [startup.pythonw_command(), "-I", "-S", "-B", os.path.join(stage, "update_apply.py"),
             str(os.getpid() if pid is None else pid), app_folder(), stage, *startup.app_command()]
 
 
 def elevated_command(stage: str, pid: int | None = None) -> list[str]:
-    """(ELEVATE) Run as administrator: the app's own update_apply.py (in the protected app folder, read before
-    it is replaced), the zip in %TEMP% and its hash (the command line can't be changed afterwards)."""
+    # (ELEVATE) Run as administrator: the app's own update_apply.py (in the protected app folder, read before
+    # it is replaced), the zip in the update folder and its hash (the command line can't be changed
+    # afterwards).
     import json
     from . import startup
     with open(os.path.join(stage, "plan.json"), encoding="utf-8") as fh:
@@ -498,9 +498,9 @@ def elevated_command(stage: str, pid: int | None = None) -> list[str]:
 
 
 def restarter_command(stage: str, pid: int | None = None) -> list[str]:
-    """(ELEVATE) Not elevated: reads the elevated helper's process handle from its stdin, waits for it to end,
-    deletes `stage` (the zip), passes on the helper's failure, then starts the app (never as administrator, never
-    while this process `pid` still runs)."""
+    # (ELEVATE) Not elevated: reads the elevated helper's process handle from its stdin, waits for it to end,
+    # deletes `stage` (the zip), passes on the helper's failure, then starts the app (never as administrator, never
+    # while this process `pid` still runs).
     from . import startup
     return [startup.pythonw_command(), "-I", "-S", "-B", _own_script(), "--restart-after",
             str(os.getpid() if pid is None else pid), app_folder(), stage,
@@ -560,8 +560,8 @@ _DUP = None  # DuplicateHandle, declared on first use
 
 
 def _give_handle(handle: int, pid: int) -> int:
-    """`handle` duplicated into process `pid` able only to wait for it and read its exit code; its value there.
-    OSError when it can't be done."""
+    # `handle` duplicated into process `pid` able only to wait for it and read its exit code; its value there.
+    # OSError when it can't be done.
     global _DUP
     import ctypes
     from ctypes import wintypes as w
@@ -593,7 +593,7 @@ _SEI = None  # (SHELLEXECUTEINFOW, ShellExecuteExW), declared on first use
 
 
 def _declare():
-    """ShellExecuteExW, declared once (its SHELLEXECUTEINFOW type: `.argtypes[0]._type_`)."""
+    # ShellExecuteExW, declared once (its SHELLEXECUTEINFOW type: `.argtypes[0]._type_`).
     global _SEI
     if _SEI is None:
         import ctypes
@@ -619,8 +619,8 @@ def _sei_type():
 
 
 def _run_elevated(cmd: list[str], hwnd: int = 0) -> int:
-    """Starts `cmd` as administrator (ShellExecuteEx "runas": the UAC prompt, over `hwnd`, its answer awaited);
-    its process handle (the caller closes it). OSError when it can't start or the user says no."""
+    # Starts `cmd` as administrator (ShellExecuteEx "runas": the UAC prompt, over `hwnd`, its answer awaited);
+    # its process handle (the caller closes it). OSError when it can't start or the user says no.
     import ctypes
     import subprocess
     info = _sei_type()()

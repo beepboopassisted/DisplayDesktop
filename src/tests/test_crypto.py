@@ -1,5 +1,5 @@
-"""Encrypt Settings: the file format (marker, AES-GCM, wrong key vs. junk), reading and writing data
-files encrypted, re-encrypting a folder, the key popup at start and while running."""
+# Encrypt Settings: the file format (marker, AES-GCM, wrong key vs. junk), reading and writing data
+# files encrypted, re-encrypting a folder, the key popup at start and while running.
 from __future__ import annotations
 
 import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
@@ -134,7 +134,7 @@ class Remembered(Base):
 
 
 class FileFormat(Base):
-    """The saved files' own format number (independent of the app's version)."""
+    # The saved files' own format number (independent of the app's version).
 
     def test_every_file_is_written_with_the_format_number_encrypted_too(self):
         paths.write_json(self.path(LAYOUT_FILE), {"Windows": []})

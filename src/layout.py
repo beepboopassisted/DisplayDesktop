@@ -1,15 +1,14 @@
-"""The saved desktops (layout.json): which monitor, desktop and position every window was on,
-and which desktop each monitor was showing. Saved only when the user chooses "Save"
-in the tray menu (save) or erased by "Clear Desktops" (clear); nothing is recorded automatically.
-Used to put windows back when they open again (also after a restart). The desktop each monitor
-showed last is remembered separately, automatically (last_shown.py, showing.json).
-
-HWNDs change when an app or Windows restarts, so windows are matched by program and window class,
-by count: the program's first window goes to the first one's place, the second to the second's,
-whatever their titles (Order: when each window first appeared). Store apps all share one program:
-they are counted per title, kept only as a hash (titles can contain private text).
-Positions are kept in the window's own DPI coordinates (see native.in_window_dpi_context).
-"""
+# The saved desktops (layout.json): which monitor, desktop and position every window was on,
+# and which desktop each monitor was showing. Saved only when the user chooses "Save"
+# in the tray menu (save) or erased by "Clear Desktops" (clear); nothing is recorded automatically.
+# Used to put windows back when they open again (also after a restart). The desktop each monitor
+# showed last is remembered separately, automatically (last_shown.py, showing.json).
+#
+# HWNDs change when an app or Windows restarts, so windows are matched by program and window class,
+# by count: the program's first window goes to the first one's place, the second to the second's,
+# whatever their titles (Order: when each window first appeared). Store apps all share one program:
+# they are counted per title, kept only as a hash (titles can contain private text).
+# Positions are kept in the window's own DPI coordinates (see native.in_window_dpi_context).
 from __future__ import annotations
 
 import functools
@@ -52,12 +51,12 @@ def resize_key(exe: str, title_hash_: str) -> tuple:
 
 
 def setup_key(names) -> tuple:
-    """A display setup: the names of the displays attached, sorted (each setup keeps its own places)."""
+    # A display setup: the names of the displays attached, sorted (each setup keeps its own places).
     return tuple(sorted({n for n in names if n}))
 
 
 def read_setups(data: dict) -> list[tuple[tuple, dict]]:
-    """The setups of a file: (setup, its object) for each {"Displays": [...], ...}; odd ones skipped."""
+    # The setups of a file: (setup, its object) for each {"Displays": [...], ...}; odd ones skipped.
     out = []
     for s in data.get("Setups") or []:
         if isinstance(s, dict) and isinstance(s.get("Displays"), list):
@@ -65,11 +64,11 @@ def read_setups(data: dict) -> list[tuple[tuple, dict]]:
     return out
 
 class Entry:
-    """One saved window. Identity semantics: two entries with equal data are still different windows.
-    Display: the display's name (unique in its setup); Desktop: desktop index on that display
-    (0-based); WorkLeft/WorkTop: top-left of the display's work area when saved; Order: when its window
-    first appeared (order_of; only compared between windows of one program); Setup: the display setup
-    it belongs to (setup_key; not a field: the file groups entries by setup)."""
+    # One saved window. Identity semantics: two entries with equal data are still different windows.
+    # Display: the display's name (unique in its setup); Desktop: desktop index on that display
+    # (0-based); WorkLeft/WorkTop: top-left of the display's work area when saved; Order: when its window
+    # first appeared (order_of; only compared between windows of one program); Setup: the display setup
+    # it belongs to (setup_key; not a field: the file groups entries by setup).
     __slots__ = _FIELDS + ("Setup",)
 
     def __init__(self, Exe: str = "", Class: str = "", TitleHash: str = "", Display: str = "",  # noqa: N803
@@ -115,7 +114,7 @@ EXE_CACHE_MAX = 1024  # program paths kept per (window, process)
 
 @functools.lru_cache(maxsize=1024)  # titles repeat on every 2 s record (room for many open windows' titles)
 def title_hash(title: str) -> str:
-    """First 12 bytes of SHA-256 of the UTF-8 title, as uppercase hex (same as the C# version)."""
+    # First 12 bytes of SHA-256 of the UTF-8 title, as uppercase hex (same as the C# version).
     return _sha256(title.encode("utf-8", "surrogatepass")).hexdigest()[:24].upper()
 
 
@@ -127,8 +126,8 @@ _next_order = [1]
 
 
 def order_of(h: int, win) -> int:
-    """When the window first appeared, as a count (shared by the saved desktops and the last known
-    places): the first window of a program goes back to the place of the first one recorded, etc."""
+    # When the window first appeared, as a count (shared by the saved desktops and the last known
+    # places): the first window of a program goes back to the place of the first one recorded, etc.
     key = (h, win.get_pid(h))
     o = _order.get(key)
     if o is None:
@@ -141,11 +140,11 @@ def order_of(h: int, win) -> int:
 
 
 def number_new(windows, win) -> None:
-    """Windows seen for the first time together, oldest first (reverse z-order): numbered by their
-    process's start (an app started earlier opened its windows earlier), then in that order, so a
-    window first noticed by a record (not by a placement) keeps the order it opened in. Windows has
-    no creation time for a window: among one process's windows open before DisplayDesktop started,
-    z-order is the best guess."""
+    # Windows seen for the first time together, oldest first (reverse z-order): numbered by their
+    # process's start (an app started earlier opened its windows earlier), then in that order, so a
+    # window first noticed by a record (not by a placement) keeps the order it opened in. Windows has
+    # no creation time for a window: among one process's windows open before DisplayDesktop started,
+    # z-order is the best guess.
     new = [h for h in windows if (h, win.get_pid(h)) not in _order]
     if len(new) > 1:
         started: dict[int, int] = {}
@@ -159,8 +158,8 @@ def number_new(windows, win) -> None:
 
 
 def seed_order(h: int, order: int, win) -> None:
-    """The same window as a recorded one (same boot, same handle and process: DisplayDesktop alone
-    restarted): it keeps that record's number, and windows seen later count after it."""
+    # The same window as a recorded one (same boot, same handle and process: DisplayDesktop alone
+    # restarted): it keeps that record's number, and windows seen later count after it.
     key = (h, win.get_pid(h))
     if key not in _order and isinstance(order, int) and order > 0:
         _order[key] = order
@@ -168,7 +167,7 @@ def seed_order(h: int, order: int, win) -> None:
 
 
 def group_setups(entries, row) -> dict:
-    """Setup -> {"Displays": [...], "Windows": [row(e), ...]}, in the entries' order."""
+    # Setup -> {"Displays": [...], "Windows": [row(e), ...]}, in the entries' order.
     setups: dict[tuple, dict] = {}
     for e in entries:
         setups.setdefault(e.Setup, {"Displays": list(e.Setup), "Windows": []})["Windows"].append(row(e))
@@ -199,18 +198,18 @@ class WindowLayout:
         self._load_file()
 
     def relocate(self, directory: str) -> None:
-        """The data folder moved: read and write the file there from now on (WindowPlaces too,
-        through FILE_NAME)."""
+        # The data folder moved: read and write the file there from now on (WindowPlaces too,
+        # through FILE_NAME).
         self._file = os.path.join(directory, self.FILE_NAME)
         self._unread = False  # (the old folder's file no longer matters)
         self._locked = False  # (nor what its last read found)
 
     def adopt_file(self, theirs_chosen: bool = False) -> None:
-        """After a move: the new folder's saved desktops are used when it has them (the user chose
-        that folder's data; when ours were copied there, they are the same and nothing changes).
-        Otherwise the saved desktops still known are written there (the old folder could not be
-        read), and so is a Save or Clear not written yet, unless the user chose that folder's own
-        data (`theirs_chosen`). layout.json is otherwise only written by Save and Clear."""
+        # After a move: the new folder's saved desktops are used when it has them (the user chose
+        # that folder's data; when ours were copied there, they are the same and nothing changes).
+        # Otherwise the saved desktops still known are written there (the old folder could not be
+        # read), and so is a Save or Clear not written yet, unless the user chose that folder's own
+        # data (`theirs_chosen`). layout.json is otherwise only written by Save and Clear.
         self._unread = False  # (another folder: what memory holds is this run's own)
         if getattr(self, "_dirty", False) and not theirs_chosen:
             self._dirty = not self._write()  # (an unwritten Clear must not come back from the copy)
@@ -239,9 +238,9 @@ class WindowLayout:
                 self._loaded({}, [])
 
     def _load_file(self) -> None:
-        """Reads the file. One that can't be read now (held, or its folder offline: then it looks
-        missing) leaves memory as it is and `_unread` set: nothing is written over it until it is
-        read (retry_read). Only a file missing from a folder that is there means "nothing saved"."""
+        # Reads the file. One that can't be read now (held, or its folder offline: then it looks
+        # missing) leaves memory as it is and `_unread` set: nothing is written over it until it is
+        # read (retry_read). Only a file missing from a folder that is there means "nothing saved".
         self._locked = False  # (the last read decides: set again below if it fails so)
         try:
             if not os.path.exists(self._file):
@@ -299,17 +298,18 @@ class WindowLayout:
             self._loaded({}, [])
 
     def _loaded(self, data: dict, pairs: list[tuple[Entry, dict]]) -> None:
-        """Hook for subclasses: the file was read (data) or could not be ({})."""
+        # Hook for subclasses: the file was read (data) or could not be ({}).
+        pass
 
     # ---- queries
 
     def showing_desktop(self, display: str) -> int | None:
-        """The desktop index the display was showing when saved (in the setup in use), if any."""
+        # The desktop index the display was showing when saved (in the setup in use), if any.
         return self._showing.get(self._setup, {}).get(display)
 
     def use_setup(self, setup: tuple, names: dict[str, str]) -> None:
-        """The displays attached now (setup_key; `names`: device -> display name): matching,
-        saving and recording use that setup's places only; every other setup's stay as they are."""
+        # The displays attached now (setup_key; `names`: device -> display name): matching,
+        # saving and recording use that setup's places only; every other setup's stay as they are.
         self._names = dict(names)
         if setup != self._setup:
             self._setup = setup
@@ -322,17 +322,17 @@ class WindowLayout:
         return self._bound.get(h)
 
     def unbind(self, h: int) -> None:
-        """The window is gone (closed, or hidden by its own app): its entry stays saved,
-        free to be matched by the next window that opens with the same identity."""
+        # The window is gone (closed, or hidden by its own app): its entry stays saved,
+        # free to be matched by the next window that opens with the same identity.
         self._bound.pop(h, None)
 
     def unbind_all(self) -> None:
-        """Every entry can be matched afresh (tray "Load")."""
+        # Every entry can be matched afresh (tray "Load").
         self._bound.clear()
 
     def _exe_of(self, h: int) -> str:
-        """The window's program path. A window's process never changes, so it is read once per
-        (window, pid) instead of opening the process on every record."""
+        # The window's program path. A window's process never changes, so it is read once per
+        # (window, pid) instead of opening the process on every record.
         key = (h, self._win.get_pid(h))
         exe = self._exe_cache.get(key)
         if exe is None:
@@ -350,21 +350,21 @@ class WindowLayout:
     # ---- matching
 
     def _app_key(self, exe: str, cls: str, title_hash_: str) -> tuple:
-        """What windows are counted by: program and class (Store apps, SHARED_HOSTS: their title too)."""
+        # What windows are counted by: program and class (Store apps, SHARED_HOSTS: their title too).
         exe = exe.lower()
         return (exe, cls, title_hash_) if os.path.basename(exe) in SHARED_HOSTS else (exe, cls)
 
     def app_key_of(self, h: int) -> tuple:
-        """The app key (_app_key) of an open window."""
+        # The app key (_app_key) of an open window.
         w = self._win
         return self._app_key(self._exe_of(h), w.get_class(h), title_hash(w.get_title(h)))
 
     def assign(self, windows: list[int]) -> list[tuple[int, Entry]]:
-        """Matches newly seen windows to free entries of the same program and class by count, never
-        by title: the program's first window (in the order they first appeared, order_of) takes the
-        free place recorded first (Order), the second the next, and so on. A window with no place
-        left (more windows than places) is not matched: it stays where Windows opened it. Store apps
-        (SHARED_HOSTS: one program for all of them) are counted per title (the app's name)."""
+        # Matches newly seen windows to free entries of the same program and class by count, never
+        # by title: the program's first window (in the order they first appeared, order_of) takes the
+        # free place recorded first (Order), the second the next, and so on. A window with no place
+        # left (more windows than places) is not matched: it stays where Windows opened it. Store apps
+        # (SHARED_HOSTS: one program for all of them) are counted per title (the app's name).
         w = self._win
         number_new(reversed(windows), w)  # (first seen together: the one lowest in z-order is the oldest)
         bound = {id(e) for e in self._bound.values()}
@@ -390,12 +390,12 @@ class WindowLayout:
         return result
 
     def _candidates(self) -> list[Entry]:
-        """Entries a newly seen window may be matched to: the setup in use's."""
+        # Entries a newly seen window may be matched to: the setup in use's.
         setup = self._setup
         return [e for e in self._entries if e.Setup == setup]
 
     def _entry_for(self, p: Place) -> Entry | None:
-        """An entry for where the window is now (None if its placement cannot be read)."""
+        # An entry for where the window is now (None if its placement cannot be read).
         w = self._win
         with w.in_window_dpi_context(p.window):
             wp = w.get_placement(p.window)
@@ -417,11 +417,11 @@ class WindowLayout:
 
     def save(self, windows: list[Place], showing: dict[str, int], works: dict | None = None,
              shift: tuple = (0, 0)) -> int:
-        """Tray "Save": replaces the save of the display setup in use with where the given windows
-        are now and which desktop each display shows, and writes layout.json. Other setups' saves are
-        kept. Returns the number of windows saved, -1 if layout.json could not be written, or
-        NOT_READ_YET while the save there can't be read (writing would drop the other setups' saves:
-        try again shortly)."""
+        # Tray "Save": replaces the save of the display setup in use with where the given windows
+        # are now and which desktop each display shows, and writes layout.json. Other setups' saves are
+        # kept. Returns the number of windows saved, -1 if layout.json could not be written, or
+        # NOT_READ_YET while the save there can't be read (writing would drop the other setups' saves:
+        # try again shortly).
         problem = self.read_problem()
         if problem:
             return problem
@@ -563,8 +563,8 @@ class WindowLayout:
         self._works = {k: v for k, v in self._works.items() if k not in cleared}
 
     def flush(self) -> None:
-        """A Clear whose write failed is written again (every sync) until it is; a file that could
-        not be read is read again."""
+        # A Clear whose write failed is written again (every sync) until it is; a file that could
+        # not be read is read again.
         if getattr(self, "_dirty", False):
             if not paths.write_due(self._file):
                 return  # (held by another program a moment ago: tried again in READ_RETRY_S)
@@ -573,10 +573,10 @@ class WindowLayout:
             self.retry_read(throttled=True)
 
     def retry_read(self, throttled: bool = False) -> bool:
-        """The file was there but could not be read (held, a cloud file not available yet, its
-        folder offline): read again, never while the folder is paused, and `throttled` (from the
-        sync timer) at most every paths.READ_RETRY_S. Until it is read nothing overwrites it.
-        Returns whether it is read now."""
+        # The file was there but could not be read (held, a cloud file not available yet, its
+        # folder offline): read again, never while the folder is paused, and `throttled` (from the
+        # sync timer) at most every paths.READ_RETRY_S. Until it is read nothing overwrites it.
+        # Returns whether it is read now.
         if self._unread:
             due = paths.retry_due(self._file) if throttled else not paths.paused(os.path.dirname(self._file))
             if due:
@@ -584,9 +584,9 @@ class WindowLayout:
         return not self._unread
 
     def read_problem(self) -> int:
-        """Before Save / Load: 0 when the save there is read (read again now if it wasn't), else -1
-        (its folder offline), NOT_READ_YET (in use: try again shortly) or NOT_READABLE (it can't be
-        read: a retry won't help by itself)."""
+        # Before Save / Load: 0 when the save there is read (read again now if it wasn't), else -1
+        # (its folder offline), NOT_READ_YET (in use: try again shortly) or NOT_READABLE (it can't be
+        # read: a retry won't help by itself).
         folder = os.path.dirname(self._file)
         if self._unread and not paths.offline(folder):
             self._load_file()  # (asked for by the user: read now, also while paused for a refused write)

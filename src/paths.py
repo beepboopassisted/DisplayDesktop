@@ -1,8 +1,8 @@
-"""Where the app keeps its files: %LOCALAPPDATA%\\DisplayDesktop by default, or the folder chosen
-in Settings (datafolder.py).
-
-DISPLAYDESKTOP_DATA overrides the folder. It is meant for tests only: a copy started with it never
-touches the real files or the Windows startup entry."""
+# Where the app keeps its files: %LOCALAPPDATA%\DisplayDesktop by default, or the folder chosen
+# in Settings (datafolder.py).
+#
+# DISPLAYDESKTOP_DATA overrides the folder. It is meant for tests only: a copy started with it never
+# touches the real files or the Windows startup entry.
 import json
 import os
 import threading
@@ -26,7 +26,7 @@ OLD_JOURNALS = ("hidden.json",)  # the name older versions used (read once, remo
 
 
 def is_journal(name: str) -> bool:
-    """A crash journal's file name: ours, one set aside (.later.json), or an older version's."""
+    # A crash journal's file name: ours, one set aside (.later.json), or an older version's.
     name = name.lower()
     return name.startswith(PREFIX + "crash.") or name.endswith(LATER_SUFFIX) or name in OLD_JOURNALS
 DATA_FILES = (SETTINGS_FILE, LAYOUT_FILE, PLACES_FILE, SHOWING_FILE, JOURNAL_FILE)
@@ -41,8 +41,8 @@ def local_appdata() -> str:
 
 
 def data_dir() -> str:
-    """The data folder of this run, made if missing (datafolder.settle: one folder per run; a
-    chosen folder that cannot be made gives the default one, but never in test mode)."""
+    # The data folder of this run, made if missing (datafolder.settle: one folder per run; a
+    # chosen folder that cannot be made gives the default one, but never in test mode).
     from . import datafolder
     return datafolder.settle()
 
@@ -62,24 +62,24 @@ def _key(folder: str) -> str:
 
 
 def failed(folder: str) -> bool:
-    """Writes to this folder failed and have not worked since (it may still be gone or offline)."""
+    # Writes to this folder failed and have not worked since (it may still be gone or offline).
     return _key(folder) in _failed
 
 
 def paused(folder: str) -> bool:
-    """Writes (and deletes) in this folder are skipped right now: it failed less than its pause ago."""
+    # Writes (and deletes) in this folder are skipped right now: it failed less than its pause ago.
     until = _failed.get(_key(folder))  # (one read: a probe thread may drop it meanwhile, _found_again)
     return until is not None and time.monotonic() < until
 
 
 def note_failure(folder: str, gone: bool) -> None:
-    """Another operation (a delete) failed there: the folder is paused like after a failed write."""
+    # Another operation (a delete) failed there: the folder is paused like after a failed write.
     _pause(folder, gone)
 
 
 def _pause(folder: str, gone: bool, offline_only: bool = False) -> None:
-    """Pauses the folder. `offline_only`: only because its share is known offline (no write tried):
-    a late answer of the share also takes back its "told" mark, unless it failed for real before."""
+    # Pauses the folder. `offline_only`: only because its share is known offline (no write tried):
+    # a late answer of the share also takes back its "told" mark, unless it failed for real before.
     key = _key(folder)
     with _pause_lock:  # (a probe thread's late answer changes these too: _found_again)
         real = key in _failed and key not in _offline_paused
@@ -100,15 +100,15 @@ _offline_paused: set[str] = set()  # folders paused only because their share was
 
 
 def paused_as_gone(folder: str) -> bool:
-    """Paused because it is gone or offline: known without touching the disk."""
+    # Paused because it is gone or offline: known without touching the disk.
     return paused(folder) and _key(folder) in _gone
 
 
 def forget_failures(folder: str | None = None) -> None:
-    """The data folder changed (or works again): writes are tried everywhere again. `folder` (the
-    one just written by a move): its drive or share is no longer taken as offline. Other drives
-    found offline, and the read retries of journals elsewhere, keep their schedule (forgetting them
-    would probe every dead share at once)."""
+    # The data folder changed (or works again): writes are tried everywhere again. `folder` (the
+    # one just written by a move): its drive or share is no longer taken as offline. Other drives
+    # found offline, and the read retries of journals elsewhere, keep their schedule (forgetting them
+    # would probe every dead share at once).
     with _pause_lock:  # (a probe thread's late answer changes these too)
         _failed.clear()
         _gone.clear()
@@ -141,14 +141,14 @@ FORMAT_KEY = "Format"
 
 
 def _from_1(name: str, data: dict) -> dict:
-    """Format 2 keeps windows, desktops and shown desktops per display setup (by display name):
-    format 1's (one list keyed by monitor path) start empty; settings and the journal are the same."""
+    # Format 2 keeps windows, desktops and shown desktops per display setup (by display name):
+    # format 1's (one list keyed by monitor path) start empty; settings and the journal are the same.
     return {} if name.lower() in (LAYOUT_FILE, PLACES_FILE, SHOWING_FILE) else data
 
 
 def _from_2(name: str, data: dict) -> dict:
-    """Format 3 matches windows by count, not title: saved windows lose "TitleParts" and get
-    "Order" (their order in the file, per setup)."""
+    # Format 3 matches windows by count, not title: saved windows lose "TitleParts" and get
+    # "Order" (their order in the file, per setup).
     if name.lower() not in (LAYOUT_FILE, PLACES_FILE):
         return data
     for setup in data.get("Setups") or []:
@@ -161,35 +161,35 @@ def _from_2(name: str, data: dict) -> dict:
 
 
 def _from_3(name: str, data: dict) -> dict:
-    """Format 4: places.json windows carry "Command" (their program's command line, for Restore
-    Applications On Restart). Older records have none: their apps are not started again."""
+    # Format 4: places.json windows carry "Command" (their program's command line, for Restore
+    # Applications On Restart). Older records have none: their apps are not started again.
     return data
 
 
 def _from_4(name: str, data: dict) -> dict:
-    """Format 5: places.json windows carry "App" (a packaged app's id: Store apps start again by it).
-    Older records have none: their Store apps are not started again."""
+    # Format 5: places.json windows carry "App" (a packaged app's id: Store apps start again by it).
+    # Older records have none: their Store apps are not started again.
     return data
 
 
 def _from_5(name: str, data: dict) -> dict:
-    """Format 6: settings.json may carry "NoPreviews" (1.0.3's Disable Overview Previews). No longer read: it
-    is ignored, and dropped the next time the file is written."""
+    # Format 6: settings.json may carry "NoPreviews" (1.0.3's Disable Overview Previews). No longer read: it
+    # is ignored, and dropped the next time the file is written.
     return data
 
 
 def _from_6(name: str, data: dict) -> dict:
-    """Format 7: settings.json may carry "Previews" (Enable Overview Previews), "AutoRestore" and "SettleMs"
-    (Auto-Restore Applications) and "MachineCode" (Machine-code Scan). Older files have none: their defaults."""
+    # Format 7: settings.json may carry "Previews" (Enable Overview Previews), "AutoRestore" and "SettleMs"
+    # (Auto-Restore Applications) and "MachineCode" (Machine-code Scan). Older files have none: their defaults.
     return data
 
 
 def _from_7(name: str, data: dict) -> dict:
-    """Format 8: places.json may carry "Logon" (the Windows sign-in it was written in) and "Displays" (the
-    displays attached then: Auto-Restore Applications starts that setup's apps). Older files have
-    neither: any sign-in counts as the same, the setup attached at start is used. settings.json no longer
-    carries "RestoreApps" (now Windows' own option): an older file's is ignored. layout.json windows of a
-    Store app may carry "App" (its app id: tray Edit names the app); older ones have none."""
+    # Format 8: places.json may carry "Logon" (the Windows sign-in it was written in) and "Displays" (the
+    # displays attached then: Auto-Restore Applications starts that setup's apps). Older files have
+    # neither: any sign-in counts as the same, the setup attached at start is used. settings.json no longer
+    # carries "RestoreApps" (now Windows' own option): an older file's is ignored. layout.json windows of a
+    # Store app may carry "App" (its app id: tray Edit names the app); older ones have none.
     return data
 
 
@@ -220,7 +220,7 @@ def is_kept(path: str) -> bool:
 
 
 class NewerFormat(ValueError):
-    """A data file of a newer format than this version's: unreadable, like a damaged one."""
+    # A data file of a newer format than this version's: unreadable, like a damaged one.
 
     def __init__(self, fmt: int):
         super().__init__(f"format {fmt} is newer than {FORMAT}")
@@ -233,8 +233,8 @@ ASKED_FILES = tuple(n for n in DATA_FILES if n != JOURNAL_FILE)
 
 
 def junk(path: str) -> bool:
-    """A data file that can't be read at all (damaged, junk, a newer format); not one that can't be
-    read now (held, offline, encrypted with a key not entered), nor a missing one."""
+    # A data file that can't be read at all (damaged, junk, a newer format); not one that can't be
+    # read now (held, offline, encrypted with a key not entered), nor a missing one.
     try:
         read_json(path, ask=False)
     except (ValueError, RecursionError):
@@ -245,22 +245,22 @@ def junk(path: str) -> bool:
 
 
 def unreadable_files(folder: str, names=ASKED_FILES) -> list[str]:
-    """The folder's files `names` (the settings files) that can't be read at all: damaged, junk or
-    of a newer format. Files that can't be read NOW (held, offline, encrypted with a key not entered
-    yet) are not counted: they have their own handling; a folder known offline or gone is not read
-    (never a wait on the network timeout)."""
+    # The folder's files `names` (the settings files) that can't be read at all: damaged, junk or
+    # of a newer format. Files that can't be read NOW (held, offline, encrypted with a key not entered
+    # yet) are not counted: they have their own handling; a folder known offline or gone is not read
+    # (never a wait on the network timeout).
     if known_offline(folder) or paused_as_gone(folder):
         return []
     return [p for p in (os.path.join(folder, n) for n in names) if junk(p)]
 
 
 def read_json(path: str, ask: bool = True):
-    """A data file's JSON: plain, or encrypted (Encrypt Settings) and opened with a known key; in the
-    current format (an older one is brought up to it and the file rewritten so). "Format" itself is
-    not in the result. Raises FileNotFoundError / OSError (crypto.Locked: ours, no known key opens
-    it) / ValueError (can't be read at all: damaged, junk, a bad or newer format (NewerFormat);
-    `on_unreadable` is told first when `ask`; `asked` on the error: whether its question covers the
-    file). Not `ask`: neither question (nor crypto's key popup)."""
+    # A data file's JSON: plain, or encrypted (Encrypt Settings) and opened with a known key; in the
+    # current format (an older one is brought up to it and the file rewritten so). "Format" itself is
+    # not in the result. Raises FileNotFoundError / OSError (crypto.Locked: ours, no known key opens
+    # it) / ValueError (can't be read at all: damaged, junk, a bad or newer format (NewerFormat);
+    # `on_unreadable` is told first when `ask`; `asked` on the error: whether its question covers the
+    # file). Not `ask`: neither question (nor crypto's key popup).
     with open(path, "rb") as fh:
         raw = fh.read()
     try:
@@ -303,12 +303,12 @@ def _parse(path: str, raw: bytes, ask: bool = True):
 
 
 def _upgrade_on_disk(path: str, raw: bytes) -> bool:
-    """An older-format file just read is rewritten in the current format only when that is safe and
-    quiet: a file of the folder in use (never another folder's or another run's), not a crash
-    journal (its own code writes and deletes those), its folder not paused or offline (a read must
-    never block or report a failure), and in the form it had (plain while encryption is off, or
-    encrypted with the key in use: another key's file is never re-keyed). Otherwise it is upgraded
-    by its next normal write."""
+    # An older-format file just read is rewritten in the current format only when that is safe and
+    # quiet: a file of the folder in use (never another folder's or another run's), not a crash
+    # journal (its own code writes and deletes those), its folder not paused or offline (a read must
+    # never block or report a failure), and in the form it had (plain while encryption is off, or
+    # encrypted with the key in use: another key's file is never re-keyed). Otherwise it is upgraded
+    # by its next normal write.
     from . import crypto, datafolder
     folder = os.path.dirname(path)
     if is_journal(os.path.basename(path)) or not datafolder.same(folder, datafolder.current()):
@@ -320,8 +320,8 @@ def _upgrade_on_disk(path: str, raw: bytes) -> bool:
 
 
 def write_json(path: str, data, quiet: bool = False) -> bool:
-    """Writes compact JSON with the format number (encrypted while Encrypt Settings is on:
-    crypto.encode); see write_bytes."""
+    # Writes compact JSON with the format number (encrypted while Encrypt Settings is on:
+    # crypto.encode); see write_bytes.
     from . import crypto
     if isinstance(data, dict):
         data = {**data, FORMAT_KEY: FORMAT}
@@ -329,15 +329,15 @@ def write_json(path: str, data, quiet: bool = False) -> bool:
 
 
 def write_bytes(path: str, payload: bytes, quiet: bool = False) -> bool:
-    """Writes a data file atomically (temp file, then replace), so a reader never sees half a
-    file. A folder that is gone is made again. Returns False if it could not be written; no temp
-    file is left behind. A file another program holds for a moment is waited for briefly (only
-    then: every write runs on the UI thread); if it is still held, only that write fails (no pause,
-    no report). After any other failure the folder is paused (PAUSE_GONE_S
-    when it is gone or offline, PAUSE_REFUSED_S when it refuses writes): no write there blocks or
-    fails again until then, then it is tried again by itself (a drive back after resume). The first
-    failure in a folder is reported (`on_write_failed`); once a write works again, a new failure is
-    reported again."""
+    # Writes a data file atomically (temp file, then replace), so a reader never sees half a
+    # file. A folder that is gone is made again. Returns False if it could not be written; no temp
+    # file is left behind. A file another program holds for a moment is waited for briefly (only
+    # then: every write runs on the UI thread); if it is still held, only that write fails (no pause,
+    # no report). After any other failure the folder is paused (PAUSE_GONE_S
+    # when it is gone or offline, PAUSE_REFUSED_S when it refuses writes): no write there blocks or
+    # fails again until then, then it is tried again by itself (a drive back after resume). The first
+    # failure in a folder is reported (`on_write_failed`); once a write works again, a new failure is
+    # reported again.
     if is_kept(path):
         return False  # (waiting for the Quit / Recreate Files answer: never written over; not a failure)
     folder = os.path.dirname(path)
@@ -437,8 +437,8 @@ _held: dict[str, tuple[int, float]] = {}  # file -> (such failures in a row, tim
 
 
 def held_again(path: str) -> bool:
-    """One more "access denied" failure for this file: True once there have been HELD_LIMIT in a row
-    over at least HELD_REFUSED_S (a sync client holding it for a moment never gets there)."""
+    # One more "access denied" failure for this file: True once there have been HELD_LIMIT in a row
+    # over at least HELD_REFUSED_S (a sync client holding it for a moment never gets there).
     now = time.monotonic()
     count, first = _held.get(path, (0, now))
     count += 1
@@ -454,8 +454,8 @@ _read_next: dict[str, float] = {}  # file -> time.monotonic() when its read may 
 
 
 def retry_due(path: str) -> bool:
-    """Whether a file that could not be read may be read again now: never while its folder is
-    paused (offline: it would block), and at most every READ_RETRY_S (reads run on the UI thread)."""
+    # Whether a file that could not be read may be read again now: never while its folder is
+    # paused (offline: it would block), and at most every READ_RETRY_S (reads run on the UI thread).
     if paused(os.path.dirname(path)) or known_offline(os.path.dirname(path)):
         return False
     now = time.monotonic()
@@ -469,10 +469,10 @@ _offline_roots: dict[str, float] = {}  # drive or share (normcase) -> time.monot
 
 
 def offline(folder: str) -> bool:
-    """The folder can't be reached (its drive or share is not there), as opposed to a folder that
-    simply does not exist (deleted, never made) on a drive that is. A drive or share found offline
-    is taken as offline for PAUSE_GONE_S without checking again (each check of an unreachable share
-    waits for the network timeout, on the UI thread)."""
+    # The folder can't be reached (its drive or share is not there), as opposed to a folder that
+    # simply does not exist (deleted, never made) on a drive that is. A drive or share found offline
+    # is taken as offline for PAUSE_GONE_S without checking again (each check of an unreachable share
+    # waits for the network timeout, on the UI thread).
     drive = os.path.splitdrive(os.path.abspath(folder))[0]
     root = os.path.normcase(drive)
     if root and time.monotonic() < _offline_roots.get(root, 0.0):
@@ -496,8 +496,8 @@ def _root(folder: str) -> str:
 
 
 def offline_for_sure(folder: str) -> bool:
-    """Its drive or share is known offline and that is no guess: every check answered "not there",
-    or it did not answer twice in a row (a share waking up answers late only once)."""
+    # Its drive or share is known offline and that is no guess: every check answered "not there",
+    # or it did not answer twice in a row (a share waking up answers late only once).
     root = _root(folder)
     return known_offline(folder) and (root in _offline_sure or _offline_count.get(root, 0) >= 2)
 
@@ -507,11 +507,11 @@ _offline_count: dict[str, int] = {}  # root -> times in a row it was found offli
 
 
 def _found_again(root: str) -> None:
-    """The drive or share answered: not offline, and folders on it paused as gone work again (tried
-    at the next write). Only those paused just for being known offline (no write tried:
-    `_offline_paused`) lose their "told" mark: a folder that failed for a real reason is never told
-    again after every late answer (the next write that works takes the mark back, and a failure
-    after that is told again)."""
+    # The drive or share answered: not offline, and folders on it paused as gone work again (tried
+    # at the next write). Only those paused just for being known offline (no write tried:
+    # `_offline_paused`) lose their "told" mark: a folder that failed for a real reason is never told
+    # again after every late answer (the next write that works takes the mark back, and a failure
+    # after that is told again).
     _offline_roots.pop(root, None)
     _offline_sure.discard(root)
     _offline_count.pop(root, None)
@@ -526,7 +526,7 @@ def _found_again(root: str) -> None:
 
 
 def known_offline(folder: str) -> bool:
-    """Its drive or share was found offline less than PAUSE_GONE_S ago (memory only: no disk access)."""
+    # Its drive or share was found offline less than PAUSE_GONE_S ago (memory only: no disk access).
     root = _root(folder)
     return bool(root) and time.monotonic() < _offline_roots.get(root, 0.0)
 
@@ -536,9 +536,9 @@ OFFLINE_ROW_S = 3 * PAUSE_GONE_S  # two misses further apart than this are not "
 
 
 def _any_dir_quick(paths_: list[str], root: str) -> bool:
-    """Whether any of these is a folder, by os.path.isdir on background threads, waited for at most
-    PROBE_WAIT_S in all. False (offline): `root` is marked offline, and a later "it is there" from a
-    check still running clears that mark."""
+    # Whether any of these is a folder, by os.path.isdir on background threads, waited for at most
+    # PROBE_WAIT_S in all. False (offline): `root` is marked offline, and a later "it is there" from a
+    # check still running clears that mark.
     lock = threading.Lock()
     state = {"found": False, "decided": False, "answers": 0}
     done = threading.Event()
@@ -585,21 +585,21 @@ _write_next: dict[str, float] = {}  # file -> time.monotonic() before which a fl
 
 
 def write_due(path: str) -> bool:
-    """A background re-write (a flush from the sync timer) of this file may be tried now: not within
-    READ_RETRY_S of finding it held by another program (each try may wait RETRY_DELAYS_S on the UI
-    thread). Writes the user asks for, and the crash journal, never wait for this."""
+    # A background re-write (a flush from the sync timer) of this file may be tried now: not within
+    # READ_RETRY_S of finding it held by another program (each try may wait RETRY_DELAYS_S on the UI
+    # thread). Writes the user asks for, and the crash journal, never wait for this.
     return time.monotonic() >= _write_next.get(path, 0.0)
 
 
 def retry_after(path: str, seconds: float) -> None:
-    """The next read of this file is due no sooner than `seconds` from now (retry_due)."""
+    # The next read of this file is due no sooner than `seconds` from now (retry_due).
     _read_next[path] = max(_read_next.get(path, 0.0), time.monotonic() + seconds)
 
 
 def unreadable(path: str, exc: OSError) -> bool:
-    """A read of this data file failed with `exc`: whether it is "can't read now" (never written
-    over) rather than "nothing saved". Not found counts as nothing saved unless the folder is gone
-    because its drive or share is offline (a folder gone from a drive that answers holds nothing)."""
+    # A read of this data file failed with `exc`: whether it is "can't read now" (never written
+    # over) rather than "nothing saved". Not found counts as nothing saved unless the folder is gone
+    # because its drive or share is offline (a folder gone from a drive that answers holds nothing).
     if isinstance(exc, FileNotFoundError):
         folder = os.path.dirname(path)
         return not os.path.isdir(folder) and offline(folder)
@@ -607,27 +607,27 @@ def unreadable(path: str, exc: OSError) -> bool:
 
 
 def truly_missing(path: str) -> bool:
-    """The file is not there while its folder is (an offline or unplugged folder also reports the
-    file as missing: that is "can't read now", never "nothing saved")."""
+    # The file is not there while its folder is (an offline or unplugged folder also reports the
+    # file as missing: that is "can't read now", never "nothing saved").
     return not os.path.exists(path) and os.path.isdir(os.path.dirname(path))
 
 
 def held_ended(path: str) -> None:
-    """The file was written or deleted: its count of failures in a row starts again."""
+    # The file was written or deleted: its count of failures in a row starts again.
     _held.pop(path, None)
 
 
 def fail(folder: str, gone: bool) -> None:
-    """A write or delete in this folder failed for good: it is paused, and the first such failure is
-    reported (`on_write_failed`)."""
+    # A write or delete in this folder failed for good: it is paused, and the first such failure is
+    # reported (`on_write_failed`).
     _pause(folder, gone)
     report(folder)
 
 
 def report(folder: str, file: str | None = None) -> None:
-    """The first failure in a folder is told to the user (once, until a write there works again).
-    `file`: only that file is refused (read-only ...): told once for it, kept apart from the folder's
-    own failures (which are still told)."""
+    # The first failure in a folder is told to the user (once, until a write there works again).
+    # `file`: only that file is refused (read-only ...): told once for it, kept apart from the folder's
+    # own failures (which are still told).
     key = "file:" + os.path.normcase(file) if file else _key(folder)
     if key in _reported or on_write_failed is None:
         return  # told already / nobody to tell yet (start-up: told at the next failure)
@@ -639,5 +639,5 @@ def report(folder: str, file: str | None = None) -> None:
 
 
 def is_int(v) -> bool:
-    """A plain int from a JSON file (JSON true/false load as bool, which is an int in Python)."""
+    # A plain int from a JSON file (JSON true/false load as bool, which is an int in Python).
     return isinstance(v, int) and not isinstance(v, bool)

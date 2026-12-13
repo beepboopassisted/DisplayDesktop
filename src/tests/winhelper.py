@@ -1,10 +1,10 @@
-"""Opens real test windows in its own process (another app, as far as DisplayDesktop is concerned).
-
-    pythonw winhelper.py --out info.json --rect l,t,r,b --titles A B C [--floating] [--hang-after S --hang S]
-
-Writes {"pid":..., "windows":{title: hwnd}, "floating": hwnd} to --out once the windows exist, then
-pumps messages until the named event in --quit-event is set or --timeout seconds pass. With --hang,
-it stops pumping messages for a while (the windows become "not responding" after ~5 s)."""
+# Opens real test windows in its own process (another app, as far as DisplayDesktop is concerned).
+#
+#     pythonw winhelper.py --out info.json --rect l,t,r,b --titles A B C [--floating] [--hang-after S --hang S]
+#
+# Writes {"pid":..., "windows":{title: hwnd}, "floating": hwnd} to --out once the windows exist, then
+# pumps messages until the named event in --quit-event is set or --timeout seconds pass. With --hang,
+# it stops pumping messages for a while (the windows become "not responding" after ~5 s).
 from __future__ import annotations
 
 import argparse

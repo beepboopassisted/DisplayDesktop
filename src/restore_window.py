@@ -1,15 +1,14 @@
-"""Small dialogs in the style of Settings (settings_window.py: same look, fonts and keyboard):
-
-- RestoreWindow ("Restore Hidden Windows", from Settings and from Recovery): every hidden
-  window (DesktopManager.hidden_windows) in a list with checkboxes; OK shows the ticked ones on
-  desktop 1 (DesktopManager.restore_windows). Hidden windows have no taskbar button, so after a
-  crash whose journal is lost this is the only way back for them. The user chooses: apps also keep
-  windows hidden on purpose, and those look the same.
-- RecoveryWindow (Recovery): every error, crash and file that can't be read (recovery.py's
-  report), and on request. Settings Folder, Restore Hidden Windows, Try Key, Recreate Files, Quit,
-  Continue.
-- ApplyKeyWindow, KeyWindow: the encryption key questions.
-"""
+# Small dialogs in the style of Settings (settings_window.py: same look, fonts and keyboard):
+#
+# - RestoreWindow ("Restore Hidden Windows", from Settings and from Recovery): every hidden
+#   window (DesktopManager.hidden_windows) in a list with checkboxes; OK shows the ticked ones on
+#   desktop 1 (DesktopManager.restore_windows). Hidden windows have no taskbar button, so after a
+#   crash whose journal is lost this is the only way back for them. The user chooses: apps also keep
+#   windows hidden on purpose, and those look the same.
+# - RecoveryWindow (Recovery): every error, crash and file that can't be read (recovery.py's
+#   report), and on request. Settings Folder, Restore Hidden Windows, Try Key, Recreate Files, Quit,
+#   Continue.
+# - ApplyKeyWindow, KeyWindow: the encryption key questions.
 from __future__ import annotations
 
 import ctypes
@@ -58,8 +57,8 @@ class _LVITEMW(Structure):
 
 
 def label(h: int, exes: dict[int, str] | None = None) -> str:
-    """A hidden window as the list shows it: its title and program. `exes`: program per process,
-    filled as it goes (a whole list asks each process once, not each window)."""
+    # A hidden window as the list shows it: its title and program. `exes`: program per process,
+    # filled as it goes (a whole list asks each process once, not each window).
     pid = N.get_pid(h) if exes is not None else 0
     if not pid:  # (no list cache, or a window closed meanwhile: pid 0 is no process, never shared)
         exe = os.path.basename(N.get_exe_path(h))
@@ -72,8 +71,8 @@ def label(h: int, exes: dict[int, str] | None = None) -> str:
 
 
 class _Dialog(G.Window):
-    """What both dialogs share: a fixed-size frame centered on the monitor under the mouse, child
-    controls in the Common Controls 6 look, the Settings fonts and background, keyboard support."""
+    # What both dialogs share: a fixed-size frame centered on the monitor under the mouse, child
+    # controls in the Common Controls 6 look, the Settings fonts and background, keyboard support.
     WINDOW_CLASS = ""
 
     def _open(self, title: str, icon: int, width: float, height: float, owner: int = 0) -> None:
@@ -102,7 +101,7 @@ class _Dialog(G.Window):
         return int(round(v * TEXT_SCALE * self.dpi / 96.0))
 
     def _fit_height(self, need: int) -> None:
-        """The client area grown or shrunk to `need` (its text), the top left kept."""
+        # The client area grown or shrunk to `need` (its text), the top left kept.
         if need != self.ch:
             self.ch = need
             rc = N.RECT(0, 0, self.cw, self.ch)
@@ -112,7 +111,7 @@ class _Dialog(G.Window):
                            N.SWP_NOZORDER | N.SWP_NOACTIVATE)
 
     def _add_icon(self, idi: int) -> int:
-        """A system icon (IDI_*) at the top left, 32 px (scaled)."""
+        # A system icon (IDI_*) at the top left, 32 px (scaled).
         s = self.s
         ico = self._add("STATIC", "", SS_ICON, ID_ICON, s(16), s(18), s(32), s(32))
         G.SendMessageW(ico, STM_SETICON, _LoadIconW(0, ctypes.c_void_p(idi)), None)
@@ -142,7 +141,7 @@ class _Dialog(G.Window):
         return None
 
     def _add_key_row(self, x: int, y: int, w: int) -> None:
-        """A key box (dots; the eye button next to it shows the key) `w` wide, eye included."""
+        # A key box (dots; the eye button next to it shows the key) `w` wide, eye included.
         self._face = icon_face()
         self._eye_font = icon_font(self.dpi, self._face)
         self._key_shown = False
@@ -163,8 +162,8 @@ class _Dialog(G.Window):
         show_key(self._controls[ID_KEY], self._controls[ID_EYE], self._key_shown, self._face)
 
     def _wrong_key(self) -> bool:
-        """A key that doesn't open the files: says so and asks to try again (Retry / Cancel).
-        Returns whether to try again (the key box then has the focus, its text selected)."""
+        # A key that doesn't open the files: says so and asks to try again (Retry / Cancel).
+        # Returns whether to try again (the key box then has the focus, its text selected).
         _SetWindowTextW(self._controls[ID_STATUS], L.t("key.wrong"))
         again = G.message_box(L.t("key.retry"), G.MB_RETRYCANCEL | G.MB_ICONWARNING) == G.IDRETRY
         if again and self.hwnd:
@@ -178,7 +177,7 @@ class _Dialog(G.Window):
             self._eye_font = 0
 
     def _text_height(self, text: str, width: int) -> int:
-        """Height of wrapped text in the dialog font."""
+        # Height of wrapped text in the dialog font.
         dc = G.GetDC(0)
         old = G.SelectObject(dc, self.font)
         try:
@@ -196,8 +195,8 @@ class RestoreWindow(_Dialog):
 
     @classmethod
     def show(cls, mgr, icon: int = 0) -> "RestoreWindow | None":
-        """Opens the list (or brings the open one to the front, with a fresh list). `mgr`: the
-        DesktopManager (hidden_windows, restore_windows). None while Windows reports no display."""
+        # Opens the list (or brings the open one to the front, with a fresh list). `mgr`: the
+        # DesktopManager (hidden_windows, restore_windows). None while Windows reports no display.
         cls.close_open()
         if N.pick_screen(N.screens(), N.cursor_pos()) is None:
             return None
@@ -260,7 +259,7 @@ class RestoreWindow(_Dialog):
         G.SendMessageW(self._controls[ID_LIST], LVM_SETITEMSTATE, i, ctypes.addressof(state))
 
     def checked(self) -> list[int]:
-        """The ticked windows, in list order."""
+        # The ticked windows, in list order.
         if not self.windows:
             return []
         lv = self._controls[ID_LIST]
@@ -268,7 +267,7 @@ class RestoreWindow(_Dialog):
                 if (G.SendMessageW(lv, LVM_GETITEMSTATE, i, LVIS_STATEIMAGEMASK) >> 12) == 2]
 
     def ok(self) -> list[int]:
-        """OK: the ticked windows are shown on desktop 1; returns them."""
+        # OK: the ticked windows are shown on desktop 1; returns them.
         chosen = self.checked()
         if chosen:
             shown = self._mgr.restore_windows(chosen)
@@ -306,18 +305,18 @@ EN_CHANGE = 0x0300
 
 
 def _plain(text: str) -> str:
-    """A state as plain text (its link tags dropped)."""
+    # A state as plain text (its link tags dropped).
     import re
     return re.sub(r"</?a\b[^>]*>", "", text)
 
 
 class _ReportDialog(_Dialog):
-    """What Recovery and the folder check share: the version as a link to the project page at the
-    top (as in Settings), and the file rows (name, then its state: a link when it holds one, e.g.
-    "check for updates")."""
+    # What Recovery and the folder check share: the version as a link to the project page at the
+    # top (as in Settings), and the file rows (name, then its state: a link when it holds one, e.g.
+    # "check for updates").
 
     def _add_version(self, y: int) -> int:
-        """The bold, centered "DisplayDesktop <version>" link; returns the y below it."""
+        # The bold, centered "DisplayDesktop <version>" link; returns the y below it.
         from . import __version__
         s, cw = self.s, self.cw
         version = f"DisplayDesktop {__version__}"
@@ -337,7 +336,7 @@ class _ReportDialog(_Dialog):
         return y + s(20)
 
     def _add_rows(self, rows, x: int, y: int, w: int) -> int:
-        """Each file: its name, then its state indented under it; returns the y below them."""
+        # Each file: its name, then its state indented under it; returns the y below them.
         s = self.s
         self._links = {ID_VERSION}
         for i, r in enumerate(rows):
@@ -374,19 +373,19 @@ class _ReportDialog(_Dialog):
 
 
 class RecoveryWindow(_ReportDialog):
-    """Recovery: the one dialog every error, crash and file that can't be read leads to (and
-    `run recovery` on request). At the top the version as a link to the project page (as in
-    Settings); the report (recovery.build): what is wrong in words, then every data file with its
-    state, so the user can decide. Offers the Settings Folder row as in Settings (box, folder picker,
-    Default, Apply: settings_window.move_folder, which never switches to a folder with files that
-    can't be read), Restore Hidden Windows, Clear Desktops (greyed while a settings file is bad, and
-    without the running app's desktops), Try Key (files encrypted with a key not entered),
-    Recreate Files (the files that can't be read at all: deleted, started fresh; never converted back
-    nor repaired), Quit and Continue. Files that can't be read at all must be decided: no Continue
-    then, and Enter, Esc and closing it = Quit (the default). Opened from Settings (`can_quit`
-    False): never quits the app: Close in Quit's place (the default; no Continue), Enter, Esc and
-    closing it = "continue". `result`: "continue", "quit", "recreate", "key" (Try Key opened the
-    files) or "folder" (moved to another folder)."""
+    # Recovery: the one dialog every error, crash and file that can't be read leads to (and
+    # `run recovery` on request). At the top the version as a link to the project page (as in
+    # Settings); the report (recovery.build): what is wrong in words, then every data file with its
+    # state, so the user can decide. Offers the Settings Folder row as in Settings (box, folder picker,
+    # Default, Apply: settings_window.move_folder, which never switches to a folder with files that
+    # can't be read), Restore Hidden Windows, Clear Desktops (greyed while a settings file is bad, and
+    # without the running app's desktops), Try Key (files encrypted with a key not entered),
+    # Recreate Files (the files that can't be read at all: deleted, started fresh; never converted back
+    # nor repaired), Quit and Continue. Files that can't be read at all must be decided: no Continue
+    # then, and Enter, Esc and closing it = Quit (the default). Opened from Settings (`can_quit`
+    # False): never quits the app: Close in Quit's place (the default; no Continue), Enter, Esc and
+    # closing it = "continue". `result`: "continue", "quit", "recreate", "key" (Try Key opened the
+    # files) or "folder" (moved to another folder).
     WINDOW_CLASS = "DisplayDesktop.Recovery"
     current: "RecoveryWindow | None" = None
 
@@ -395,11 +394,11 @@ class RecoveryWindow(_ReportDialog):
              on_restore: Callable[[], None] | None = None, on_key: Callable[[str], bool] | None = None,
              on_done: Callable[[str], None] | None = None, can_quit: bool = True,
              on_clear: Callable[[], None] | None = None) -> "RecoveryWindow | None":
-        """Opens it, not modal (one at a time: a newer one replaces it). on_folder: the tray's
-        folder_changed (datafolder.move_to's switch); on_restore: Restore Hidden Windows (it stays
-        open); on_key(key): Try Key, True when the key opened the files; on_done(result) once it is
-        closed; on_clear: Clear Desktops (asks first; greyed without it or while a settings file is
-        bad). None while Windows reports no display."""
+        # Opens it, not modal (one at a time: a newer one replaces it). on_folder: the tray's
+        # folder_changed (datafolder.move_to's switch); on_restore: Restore Hidden Windows (it stays
+        # open); on_key(key): Try Key, True when the key opened the files; on_done(result) once it is
+        # closed; on_clear: Clear Desktops (asks first; greyed without it or while a settings file is
+        # bad). None while Windows reports no display.
         cls.close_open()
         if N.pick_screen(N.screens(), N.cursor_pos()) is None:
             return None
@@ -490,8 +489,8 @@ class RecoveryWindow(_ReportDialog):
         self._show(default)
 
     def _add_folder_row(self, x: int, y: int, w: int) -> int:
-        """Settings Folder as in Settings: the folder in use (typed or picked), Default and Apply (the
-        check for files that can't be read comes with Apply). Off in test mode, like Settings."""
+        # Settings Folder as in Settings: the folder in use (typed or picked), Default and Apply (the
+        # check for files that can't be read comes with Apply). Off in test mode, like Settings.
         from . import datafolder, startup
         s = self.s
         off = 0 if startup.can_manage() else WS_DISABLED
@@ -514,7 +513,7 @@ class RecoveryWindow(_ReportDialog):
         return text_of(self._controls[ID_FOLDER]).strip()
 
     def update_folder_buttons(self) -> None:
-        """Apply: only for a folder other than the one in use; Default: only away from the default."""
+        # Apply: only for a folder other than the one in use; Default: only away from the default.
         from . import datafolder, startup
         manage = startup.can_manage()
         typed = self.folder_text()
@@ -522,8 +521,8 @@ class RecoveryWindow(_ReportDialog):
         _EnableWindow(self._controls[ID_DEFAULT], manage and not datafolder.default_in_use())
 
     def move_folder(self, target: str) -> bool:
-        """Apply / Default: settings_window.move_folder (a folder with files that can't be read is never
-        switched to: the dialog listing them); moved → closes ("folder"), the caller reports afresh."""
+        # Apply / Default: settings_window.move_folder (a folder with files that can't be read is never
+        # switched to: the dialog listing them); moved → closes ("folder"), the caller reports afresh.
         from .settings_window import move_folder
         if move_folder(target, self._on_folder, self.hwnd, self._icon):
             self.finish("folder")
@@ -587,12 +586,12 @@ class RecoveryWindow(_ReportDialog):
         return self._paint_message(msg, wp)
 
     def _closed_result(self) -> str:
-        """Closed (Enter, Esc, the title bar's X): Quit when files must be decided, unless it was
-        opened from Settings (it never quits the app then)."""
+        # Closed (Enter, Esc, the title bar's X): Quit when files must be decided, unless it was
+        # opened from Settings (it never quits the app then).
         return "quit" if self.must_decide and self.can_quit else "continue"
 
     def try_key(self) -> bool:
-        """Try Key: the key typed opens the files (closes: "key"), or "wrong key"."""
+        # Try Key: the key typed opens the files (closes: "key"), or "wrong key".
         key = self.key_text()
         if key and self._on_key(key):
             self.finish("key")
@@ -612,9 +611,9 @@ class RecoveryWindow(_ReportDialog):
 
 def ask_recovery(report, icon: int = 0, on_restore=None, on_key=None, on_folder=None,
                  can_quit: bool = True) -> str | None:
-    """Recovery, modal (at start, and for files that can't be read at all): its `result`, or None
-    when it can't be shown (no screen, the window fails): the caller goes on, never Quits unasked.
-    `can_quit` False (opened from Settings): Close instead of Quit."""
+    # Recovery, modal (at start, and for files that can't be read at all): its `result`, or None
+    # when it can't be shown (no screen, the window fails): the caller goes on, never Quits unasked.
+    # `can_quit` False (opened from Settings): Close instead of Quit.
     if N.pick_screen(N.screens(), N.cursor_pos()) is None:
         return None
     try:
@@ -634,8 +633,8 @@ ID_APPLY_KEY = 210  # ApplyKeyWindow's Apply (its Revert is IDCANCEL)
 
 
 class ApplyKeyWindow(_Dialog):
-    """Settings closed with a key typed but not applied: Apply it, or Revert (the default: Enter,
-    Esc and closing it any other way all revert, and reverting saves and re-encrypts nothing)."""
+    # Settings closed with a key typed but not applied: Apply it, or Revert (the default: Enter,
+    # Esc and closing it any other way all revert, and reverting saves and re-encrypts nothing).
     WINDOW_CLASS = "DisplayDesktop.ApplyKey"
 
     def __init__(self, owner: int = 0):
@@ -673,8 +672,8 @@ class ApplyKeyWindow(_Dialog):
         self._show(IDCANCEL)
 
     def _finish(self, applied: bool) -> None:
-        """Answered: Settings is enabled again BEFORE this goes (else Windows activates another app's
-        window and Settings drops behind it), then this closes."""
+        # Answered: Settings is enabled again BEFORE this goes (else Windows activates another app's
+        # window and Settings drops behind it), then this closes.
         self.applied = applied
         if self._owner:
             _EnableWindow(self._owner, True)
@@ -698,8 +697,8 @@ class ApplyKeyWindow(_Dialog):
 
 
 def ask_apply_key(owner: int = 0) -> bool:
-    """Asks whether to apply the key typed (True) or revert (False: the default, also when the
-    question is closed any other way). Modal: returns once answered."""
+    # Asks whether to apply the key typed (True) or revert (False: the default, also when the
+    # question is closed any other way). Modal: returns once answered.
     if N.pick_screen(N.screens(), N.cursor_pos()) is None:
         return False
     try:
@@ -811,9 +810,9 @@ def ask_clear(owner: int = 0):
 
 
 class BadFolderWindow(_ReportDialog):
-    """Settings Folder's Apply / Default chose a folder with data files that can't be read at all:
-    each with why (as in Recovery), and Close only (nothing is repaired nor read by force: another
-    folder must be chosen). Owned by Settings or Recovery, which waits for it."""
+    # Settings Folder's Apply / Default chose a folder with data files that can't be read at all:
+    # each with why (as in Recovery), and Close only (nothing is repaired nor read by force: another
+    # folder must be chosen). Owned by Settings or Recovery, which waits for it.
     WINDOW_CLASS = "DisplayDesktop.BadFolder"
 
     def __init__(self, folder: str, rows, owner: int = 0, icon: int = 0):
@@ -875,8 +874,8 @@ class BadFolderWindow(_ReportDialog):
 
 
 def show_bad_folder(folder: str, owner: int = 0, icon: int = 0) -> None:
-    """The folder chosen has data files that can't be read at all: lists each with why; modal (over
-    `owner`), Close only. Nothing when it can't be shown (the folder is still not switched to)."""
+    # The folder chosen has data files that can't be read at all: lists each with why; modal (over
+    # `owner`), Close only. Nothing when it can't be shown (the folder is still not switched to).
     from . import recovery
     rows = [r for r in recovery.build(folder).rows if r.kind == "unreadable"]  # (what made it refused)
     if N.pick_screen(N.screens(), N.cursor_pos()) is None:
@@ -897,10 +896,10 @@ def show_bad_folder(folder: str, owner: int = 0, icon: int = 0) -> None:
 
 
 class KeyWindow(_Dialog):
-    """Encrypted settings found (our marker) that no known key opens: asks for the key. At start
-    (`modal`: the app can't read its files without it) and while running (another folder's files,
-    files replaced by hand). OK tries the key (`on_ok(key)` → whether it opened them): right closes,
-    wrong says so and stays; Cancel closes (the files are left as they are, unread)."""
+    # Encrypted settings found (our marker) that no known key opens: asks for the key. At start
+    # (`modal`: the app can't read its files without it) and while running (another folder's files,
+    # files replaced by hand). OK tries the key (`on_ok(key)` → whether it opened them): right closes,
+    # wrong says so and stays; Cancel closes (the files are left as they are, unread).
     WINDOW_CLASS = "DisplayDesktop.Key"
     current: "KeyWindow | None" = None
 

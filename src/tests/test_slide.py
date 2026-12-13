@@ -1,5 +1,5 @@
-"""The switch slide and the bounce at the first/last desktop, as pure motion math: no window is
-created and the screen is never captured."""
+# The switch slide and the bounce at the first/last desktop, as pure motion math: no window is
+# created and the screen is never captured.
 from __future__ import annotations
 
 import unittest

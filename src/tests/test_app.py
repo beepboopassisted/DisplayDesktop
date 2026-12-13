@@ -1,4 +1,4 @@
-"""app.py: the background-thread error hook (nothing is started)."""
+# app.py: the background-thread error hook (nothing is started).
 from __future__ import annotations
 
 import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
@@ -13,7 +13,7 @@ from src import gui as G
 
 
 def thread_error(exc: BaseException):
-    """What threading.excepthook receives for an exception raised in a thread."""
+    # What threading.excepthook receives for an exception raised in a thread.
     try:
         raise exc
     except BaseException as e:  # noqa: BLE001

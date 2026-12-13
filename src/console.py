@@ -1,19 +1,18 @@
-"""The "Show Console" toggle: a console window with what the app does (switches, errors ...).
-
-The console is NOT attached to this process. Closing an attached console ends its process at once,
-which here would leave the windows of other desktops hidden. Instead the console belongs to a small
-separate viewer process (python.exe) that only prints what it receives through a pipe:
-
-- closing the console window (or Ctrl+C in it) ends only the viewer; the app keeps running and the
-  toggle turns itself off;
-- the app never waits for the viewer: lines go to a queue that a background thread writes to the
-  pipe, so a console that stops reading (text selected in it) cannot stall the app;
-- the last lines are kept in memory, so a console opened later starts with recent history;
-- when the app exits, the viewer says so and stays open until Enter is pressed (errors stay
-  readable).
-
-The choice is kept in settings.json ("ShowConsole", settings.py) and reapplied at the next start.
-"""
+# The "Show Console" toggle: a console window with what the app does (switches, errors ...).
+#
+# The console is NOT attached to this process. Closing an attached console ends its process at once,
+# which here would leave the windows of other desktops hidden. Instead the console belongs to a small
+# separate viewer process (python.exe) that only prints what it receives through a pipe:
+#
+# - closing the console window (or Ctrl+C in it) ends only the viewer; the app keeps running and the
+#   toggle turns itself off;
+# - the app never waits for the viewer: lines go to a queue that a background thread writes to the
+#   pipe, so a console that stops reading (text selected in it) cannot stall the app;
+# - the last lines are kept in memory, so a console opened later starts with recent history;
+# - when the app exits, the viewer says so and stays open until Enter is pressed (errors stay
+#   readable).
+#
+# The choice is kept in settings.json ("ShowConsole", settings.py) and reapplied at the next start.
 from __future__ import annotations
 
 import collections
@@ -78,8 +77,8 @@ def save_enabled(enabled: bool) -> None:
 
 
 def set_enabled(enabled: bool) -> bool:
-    """The "Show Console" setting: opens or closes the console and remembers the choice. Returns
-    whether it is open now (False when it was asked to open but python.exe was not found)."""
+    # The "Show Console" setting: opens or closes the console and remembers the choice. Returns
+    # whether it is open now (False when it was asked to open but python.exe was not found).
     if enabled:
         if not open_console():
             return False
@@ -93,7 +92,7 @@ def set_enabled(enabled: bool) -> bool:
 # ---------------------------------------------------------------- log
 
 def log(message: str) -> None:
-    """One timestamped line. Never raises, never blocks."""
+    # One timestamped line. Never raises, never blocks.
     try:
         line = f"[{time.strftime('%H:%M:%S')}] {message}"
         with _lock:
@@ -106,8 +105,8 @@ def log(message: str) -> None:
 
 
 class _Tee:
-    """Replaces sys.stdout/sys.stderr: complete lines go to the log, and everything still goes to
-    the original stream when there is one (python.exe runs)."""
+    # Replaces sys.stdout/sys.stderr: complete lines go to the log, and everything still goes to
+    # the original stream when there is one (python.exe runs).
 
     def __init__(self, original, key: str):
         self._original = original
@@ -140,7 +139,7 @@ class _Tee:
 
 
 def capture_output() -> None:
-    """At app start: route print() and error tracebacks into the log."""
+    # At app start: route print() and error tracebacks into the log.
     if not isinstance(sys.stdout, _Tee):
         sys.stdout = _Tee(sys.stdout, "out")
     if not isinstance(sys.stderr, _Tee):
@@ -150,9 +149,9 @@ def capture_output() -> None:
 # ---------------------------------------------------------------- viewer process
 
 def _python_exe() -> str | None:
-    """python.exe (console) of the Python running now; else the first python.exe in a PATH folder that
-    runs a Python (startup.on_path_all's folders: a drive or UNC root; a WindowsApps alias is tried: a
-    Store Python's works, the install stub doesn't)."""
+    # python.exe (console) of the Python running now; else the first python.exe in a PATH folder that
+    # runs a Python (startup.on_path_all's folders: a drive or UNC root; a WindowsApps alias is tried: a
+    # Store Python's works, the install stub doesn't).
     own = os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "python.exe")
     if os.path.isfile(own):
         return own
@@ -163,7 +162,7 @@ def _python_exe() -> str | None:
 
 
 def _alias_runs(path: str) -> bool:
-    """Whether a WindowsApps alias runs a Python (tried once a run, at most 0.5 s)."""
+    # Whether a WindowsApps alias runs a Python (tried once a run, at most 0.5 s).
     key = os.path.normcase(path)
     if key not in _alias_works:
         import subprocess
@@ -223,8 +222,8 @@ class _Viewer:
         return self.proc.poll() is None
 
     def close(self, app_exiting: bool) -> None:
-        """app_exiting: the viewer shows "DisplayDesktop has exited" and waits for Enter.
-        Otherwise (toggle off) it closes right away."""
+        # app_exiting: the viewer shows "DisplayDesktop has exited" and waits for Enter.
+        # Otherwise (toggle off) it closes right away.
         if not app_exiting:
             self._queue.put(b"\x00")  # the viewer reads a trailing NUL as "close quietly"
         self._queue.put(None)
@@ -244,7 +243,7 @@ def is_open() -> bool:
 
 
 def open_console() -> bool:
-    """Opens the console with recent history. Returns True if it is open."""
+    # Opens the console with recent history. Returns True if it is open.
     global _viewer
     if is_open():
         return True
@@ -268,7 +267,7 @@ def close_console(app_exiting: bool = False) -> None:
 
 
 def closed_by_user() -> bool:
-    """True once if the console was closed from its own window (the toggle then turns off)."""
+    # True once if the console was closed from its own window (the toggle then turns off).
     global _viewer
     with _lock:
         v = _viewer
