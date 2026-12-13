@@ -7,9 +7,12 @@ import winlogon_guard  # noqa: F401 (never Windows' real "restart apps" option)
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -174,39 +177,162 @@ class Dialog(unittest.TestCase):
         from src import update_window as UW
         said, enabled = [], []
         win = SimpleNamespace(_prepared=prepared, _latest=update.Latest("1.0.9", ZIP), prepared=mock.Mock(), hwnd=0x55,
-                              _controls={UW.ID_DOWNLOAD: 7}, _say=lambda t, warn: said.append((t, warn)))
+                              _controls={UW.ID_DOWNLOAD: 7}, _say=lambda t, warn: said.append((t, warn)), can_update=True)
+        win._failed = lambda: UW.UpdateWindow._failed(win)
+        win._log_line = mock.Mock()
         return UW, win, said, enabled
 
-    def test_a_failed_update_says_why_and_can_be_tried_again(self):
+    def test_a_failed_update_offers_download_now(self):
+        # (user's) Update Now failing: "Download Now" (the release zip in the browser: reinstall from it), in the
+        # user's words; in this dialog only (a new one sets its button from how it can update: _show_result)
         UW, win, said, _ = self.prepared_window(OSError(0, "the download is incomplete (5 of 9 bytes)"))
-        with mock.patch.object(UW, "_EnableWindow") as enable:
+        with mock.patch.object(UW, "_EnableWindow") as enable, mock.patch.object(UW, "_SetWindowTextW") as text:
             UW.UpdateWindow._on_prepared(win, start=mock.Mock())
-        self.assertEqual(said, [("The update failed: the download is incomplete (5 of 9 bytes)\n\nNothing was "
-                                 "changed.", True)])
+        self.assertEqual(said, [("Update failed. Something is wrong. Download Now gets a new zip: reinstall "
+                                 "DisplayDesktop from it.", True)])
+        text.assert_called_once_with(7, "Download Now")
         enable.assert_called_with(7, True)
+        win.update_now, win.download = mock.Mock(), mock.Mock()
+        UW.UpdateWindow.press(win)
+        win.download.assert_called_once_with()
+        win.update_now.assert_not_called()
 
     def test_a_prepared_update_restarts_the_app(self):
         UW, win, said, _ = self.prepared_window(r"C:\App\.update")
         start = mock.Mock()
         with mock.patch.object(UW, "_EnableWindow"):
             UW.UpdateWindow._on_prepared(win, start=start)
-        start.assert_called_once_with(r"C:\App\.update", hwnd=0x55)
+        start.assert_called_once_with(r"C:\App\.update", hwnd=0x55, log=win._log_line)
         self.assertEqual(said, [("Restarting to finish the update to 1.0.9...", False)])
 
     def test_any_failure_to_start_is_shown_never_stuck_on_restarting(self):
         UW, win, said, _ = self.prepared_window(os.path.join(tempfile.mkdtemp(), "stage"))
         os.makedirs(win._prepared)
-        for exc, want in ((ValueError("plan.json is damaged"), "plan.json is damaged"),
-                          (FileNotFoundError(2, "The system cannot find the file specified"),
-                           "The system cannot find the file specified")):
+        for exc in (ValueError("plan.json is damaged"), FileNotFoundError(2, "The system cannot find the file")):
             said.clear()
-            with mock.patch.object(UW, "_EnableWindow") as enable:
+            os.makedirs(win._prepared, exist_ok=True)
+            with mock.patch.object(UW, "_EnableWindow") as enable, mock.patch.object(UW, "_SetWindowTextW") as text:
                 UW.UpdateWindow._on_prepared(win, start=mock.Mock(side_effect=exc))
-            self.assertIn(want, said[-1][0])
-            self.assertNotIn("[Errno", said[-1][0])
-            self.assertNotIn("[WinError", said[-1][0])
+            self.assertEqual(said[-1], ("Update failed. Something is wrong. Download Now gets a new zip: reinstall "
+                                        "DisplayDesktop from it.", True))
+            text.assert_called_once_with(7, "Download Now")
             enable.assert_called_with(7, True)
+            self.assertIn("FAILED: ", win._log_line.call_args.args[0], "why, in the log")
         self.assertFalse(os.path.exists(win._prepared), "its update folder removed")
+
+    def download_window(self, hwnd):
+        from src import update_window as UW
+        win = SimpleNamespace(_latest=update.Latest("1.0.9", ZIP), hwnd=hwnd, _controls={UW.ID_DOWNLOAD: 7, UW.ID_LOG: 8},
+                              _say=lambda t, warn: None, prepared=threading.Event(), _how="files", _prepared=None,
+                              _logged=0, _log_len=0, _open_log=mock.Mock(), _log_lines=mock.Mock())
+        win._show_lines = lambda: UW.UpdateWindow._show_lines(win)
+        return win
+
+    def held_download(self):
+        # (a prepare held until `go` is set; the update folder it returns: a real temp folder)
+        from src import update_window as UW
+        self.addCleanup(setattr, UW.UpdateWindow, "job", None)
+        stage = tempfile.mkdtemp(prefix="update-stage-")
+        self.addCleanup(shutil.rmtree, stage, True)
+        go, calls = threading.Event(), []
+
+        def prepare(latest, how, log=None):
+            calls.append(how)
+            go.wait(10)
+            return stage
+        return UW, stage, go, calls, prepare
+
+    def until(self, cond, seconds=10):
+        end = time.monotonic() + seconds
+        while not cond() and time.monotonic() < end:
+            time.sleep(0.01)
+        self.assertTrue(cond(), "in time")
+
+    def test_closed_during_the_download_a_new_dialog_follows_it(self):
+        # (AlloCalc's code review: the download's thread went on unwatched and a reopened dialog's Update Now started
+        # a second prepare on the same update folder) one download; the new dialog gets its result
+        UW, stage, go, calls, prepare = self.held_download()
+        posted = []
+        one, two = self.download_window(0x11), self.download_window(0x22)
+        with mock.patch.object(UW, "_EnableWindow"), \
+                mock.patch.object(UW.G, "PostMessageW", side_effect=lambda *a: posted.append(a)):
+            UW.UpdateWindow.update_now(one, prepare=prepare)
+            UW._leave(one)  # (what closing it does)
+            UW.UpdateWindow.update_now(two, prepare=prepare)
+            go.set()
+            self.until(lambda: posted)
+        self.assertEqual(calls, ["files"], "one download")
+        self.assertEqual(posted, [(0x22, UW.WM_APP_PREPARED, 0, 0)], "to the dialog showing it")
+        self.assertFalse(UW.UpdateWindow._take_prepared(one), "not the closed one's")
+        self.assertTrue(UW.UpdateWindow._take_prepared(two))
+        self.assertEqual(two._prepared, stage)
+        self.assertIsNone(UW.UpdateWindow.job, "the next Update Now starts anew")
+        self.assertTrue(os.path.isdir(stage), "kept for the restart")
+
+    def test_the_download_s_log_goes_to_the_dialog_showing_it(self):
+        # (user's: a scrollable log of exactly what the update does) each line posted to the dialog showing it
+        # (WM_APP_LOG), which adds the new ones; a dialog opened again during the download gets them all
+        UW, stage, go, calls, prepare = self.held_download()
+
+        def logging(latest, how, log=None):
+            log("12:00:00  downloading")
+            return prepare(latest, how)
+        posted = []
+        one, two = self.download_window(0x11), self.download_window(0x22)
+        with mock.patch.object(UW, "_EnableWindow"), mock.patch.object(UW, "_SetWindowTextW"), \
+                mock.patch.object(UW.G, "PostMessageW", side_effect=lambda *a: posted.append(a)):
+            UW.UpdateWindow.update_now(one, prepare=logging)
+            one._open_log.assert_called_once_with()
+            self.until(lambda: posted)
+            self.assertEqual(posted, [(0x11, UW.WM_APP_LOG, 0, 0)])
+            UW.UpdateWindow._show_lines(one)
+            one._log_lines.assert_called_with(["12:00:00  downloading"])
+            UW.UpdateWindow._show_lines(one)
+            one._log_lines.assert_called_with([])
+            UW._leave(one)
+            UW.UpdateWindow.update_now(two, prepare=logging)
+            two._log_lines.assert_called_with(["12:00:00  downloading"])
+            go.set()
+            self.until(lambda: (0x22, UW.WM_APP_PREPARED, 0, 0) in posted)
+        self.assertTrue(UW.UpdateWindow._take_prepared(two))
+        self.assertEqual(calls, ["files"])
+
+    def test_a_failed_download_logs_why(self):
+        UW, stage, go, calls, prepare = self.held_download()
+        posted = []
+        one = self.download_window(0x11)
+        with mock.patch.object(UW, "_EnableWindow"), mock.patch.object(UW, "_SetWindowTextW"), \
+                mock.patch.object(UW.G, "PostMessageW", side_effect=lambda *a: posted.append(a)):
+            UW.UpdateWindow.update_now(one, prepare=mock.Mock(side_effect=OSError(0, "the download is incomplete")))
+            self.until(lambda: (0x11, UW.WM_APP_PREPARED, 0, 0) in posted)
+        self.assertTrue(UW.UpdateWindow._take_prepared(one))
+        self.assertIsInstance(one._prepared, OSError)
+        self.assertTrue(one._log_lines.call_args.args[0][-1].endswith("  FAILED: the download is incomplete"))
+
+    def test_closed_during_the_download_its_update_folder_goes(self):
+        UW, stage, go, calls, prepare = self.held_download()
+        one = self.download_window(0x11)
+        with mock.patch.object(UW, "_EnableWindow"), mock.patch.object(UW.G, "PostMessageW") as post:
+            UW.UpdateWindow.update_now(one, prepare=prepare)
+            UW._leave(one)
+            go.set()
+            self.until(lambda: not os.path.exists(stage))
+        post.assert_not_called()
+        self.assertIsNone(UW.UpdateWindow.job, "nobody to restart: removed, the next Update Now starts anew")
+
+    def test_closed_before_its_result_came_the_update_folder_goes(self):
+        # (posted to the dialog, which closed before handling it)
+        UW, stage, go, calls, prepare = self.held_download()
+        posted = []
+        one = self.download_window(0x11)
+        with mock.patch.object(UW, "_EnableWindow"), \
+                mock.patch.object(UW.G, "PostMessageW", side_effect=lambda *a: posted.append(a)):
+            UW.UpdateWindow.update_now(one, prepare=prepare)
+            go.set()
+            self.until(lambda: posted)
+            UW._leave(one)
+        self.assertFalse(os.path.exists(stage))
+        self.assertIsNone(UW.UpdateWindow.job)
 
     def test_the_check_runs_off_the_ui_thread_and_reports_any_failure(self):
         from src import update_window as UW
@@ -220,6 +346,7 @@ class Dialog(unittest.TestCase):
     def test_strings(self):
         self.assertEqual(L.t("settings.update"), "Check For Updates")
         self.assertEqual(L.t("update.download"), "Download Latest")
+        self.assertEqual(L.t("update.downloadNow"), "Download Now")
 
 
 class SettingsButton(unittest.TestCase):

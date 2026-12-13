@@ -217,7 +217,7 @@ class GitClone(Base):
         self.assertEqual(git(self.app, "rev-parse", "HEAD"), self.old)
         self.assertEqual(stage, self.stage)
         self.assertIn("ff-only", self.note(), "told in the data folder, at the next start")
-        self.assertEqual(os.listdir(stage), ["updateFailed.txt"], "nothing else kept")
+        self.assertEqual(sorted(os.listdir(stage)), ["update.log", "updateFailed.txt"], "nothing else kept but the log")
         self.assertFalse(os.path.exists(os.path.join(self.app, ".update")), "nothing in the app folder")
         start.assert_called_once()
 
@@ -258,7 +258,7 @@ class Elevated(Base):
         self.assertEqual(stage, self.stage)
         self.assertEqual(plan["mode"], selfupdate.ELEVATE)
         self.assertEqual(plan["sha256"], hashlib.sha256(body).hexdigest())
-        self.assertEqual(sorted(os.listdir(stage)), sorted([os.path.basename(plan["zip"]), "plan.json"]))
+        self.assertEqual(sorted(os.listdir(stage)), sorted([os.path.basename(plan["zip"]), "plan.json", "update.log"]))
         self.assertFalse(os.path.exists(os.path.join(self.app, ".update")))
 
     def test_the_elevated_helper_is_the_app_s_own_script_given_the_hash(self):
@@ -323,7 +323,7 @@ class Elevated(Base):
             if len(calls) >= 4 and data != b"new app":  # (the 4th fails; putting back the old app.py too)
                 raise PermissionError(13, "in use")
             return real(target, data)
-        with mock.patch.object(update_apply, "_write", write):
+        with mock.patch.object(update_apply, "_write", write), mock.patch.object(update_apply, "PUT_BACK_S", 0):
             self.assertEqual(self.run_elevated_helper(plan), 6)
         kept = self.tree(os.path.join(self.app, ".update", "old"))
         self.assertTrue(kept, "the only safe place for them")
@@ -442,7 +442,10 @@ class Elevated(Base):
             self.prepared()
             self.restart_after(code).assert_called_once()
             self.assertEqual(self.note(), update_apply.elevated_failure(code, self.app) + "\n", "told at the next start")
-            self.assertEqual(os.listdir(self.stage), ["updateFailed.txt"], "the zip removed")
+            self.assertEqual(sorted(os.listdir(self.stage)), ["update.log", "updateFailed.txt"],
+                             "the zip removed, the log kept")
+            with open(os.path.join(self.stage, "update.log"), encoding="utf-8") as fh:
+                self.assertIn("FAILED: " + update_apply.elevated_failure(code, self.app), fh.read())
         self.assertEqual(update_apply.elevated_failure(99, self.app), "the update failed")
 
     def test_a_success_leaves_nothing(self):
@@ -498,7 +501,7 @@ class Round2(Base):
         start.assert_not_called()
         self.assertEqual(self.tree(self.app), before)
         self.assertEqual(self.note(), "the app did not quit\n")
-        self.assertEqual(os.listdir(self.stage), ["updateFailed.txt"])
+        self.assertEqual(sorted(os.listdir(self.stage)), ["update.log", "updateFailed.txt"])
 
     def test_the_restarter_never_starts_the_app_while_the_helper_runs(self):
         temp = os.path.join(self.tmp, "temp-stage")
@@ -633,19 +636,61 @@ class DataFolder(Base):
         with mock.patch.object(update_apply, "wait_for"), mock.patch.object(update_apply, "start_app"), \
                 mock.patch.object(update_apply, "apply", side_effect=OSError("locked")):
             update_apply.main(["x", "1", self.app, stage, "pythonw.exe", "app.pyw"])
-        self.assertEqual(self.tree(stage), {"old/src/app.py": b"old app", "updateFailed.txt": b"locked\n".replace(b"\n", os.linesep.encode())})
+        tree = self.tree(stage)
+        self.assertIn("update.log", tree)
+        del tree["update.log"]
+        self.assertEqual(tree, {"old/src/app.py": b"old app", "updateFailed.txt": b"locked\n".replace(b"\n", os.linesep.encode())})
 
     def test_told_once(self):
         self.write({".update/updateFailed.txt": b"locked\n"}, self.data)
-        self.assertEqual(selfupdate.take_failure(), ("locked", None))
+        self.assertEqual(selfupdate.take_failure(), ("locked", None, None))
         self.assertFalse(os.path.exists(self.stage), "the update folder removed")
         self.assertIsNone(selfupdate.take_failure())
 
-    def test_told_with_the_folder_holding_files_that_couldn_t_be_put_back(self):
-        self.write({".update/updateFailed.txt": b"locked\n", ".update/old/src/app.py": b"old app"}, self.data)
-        self.assertEqual(selfupdate.take_failure(), ("locked", os.path.join(self.stage, "old")))
+    def test_the_kept_files_go_back_then_it_is_told(self):
+        # (user's: a failed update reverts the app from the files it kept) the helper couldn't put these back
+        self.write({"src/app.py": b"new app"})
+        self.write({".update/updateFailed.txt": b"locked\n", ".update/old/src/app.py": b"old app",
+                    ".update/old/src/gone.py": b"old module"}, self.data)
+        os.remove(os.path.join(self.app, "src", "gone.py"))
+        with mock.patch.object(selfupdate, "app_folder", return_value=self.app):
+            self.assertEqual(selfupdate.take_failure(), ("locked", None, None))
+            self.assertIsNone(selfupdate.take_failure(), "once")
+        tree = self.tree()
+        self.assertEqual((tree["src/app.py"], tree["src/gone.py"]), (b"old app", b"old module"), "the old version")
+        self.assertFalse(os.path.exists(self.stage), "the update folder removed")
+
+    def test_a_kept_file_that_can_t_go_back_stays_and_is_told(self):
+        self.write({"src/app.py": b"new app"})
+        self.write({".update/updateFailed.txt": b"locked\n", ".update/old/src/app.py": b"old app",
+                    ".update/old/LICENSE": b"old mit"}, self.data)
+        real = os.replace
+
+        def replace(a, b):
+            if a.endswith("app.py"):
+                raise PermissionError(13, "in use")
+            return real(a, b)
+        with mock.patch.object(selfupdate, "app_folder", return_value=self.app), \
+                mock.patch.object(selfupdate.os, "replace", replace):
+            self.assertEqual(selfupdate.take_failure(), ("locked", os.path.join(self.stage, "old"), None))
         self.assertEqual(self.tree(self.stage), {"old/src/app.py": b"old app"}, "never deleted")
-        self.assertIsNone(selfupdate.take_failure())
+        self.assertEqual(self.tree()["LICENSE"], b"old mit", "the others went back")
+
+    def test_the_elevated_helper_s_kept_files_go_back_too(self):
+        self.write({"src/app.py": b"new app", ".update/old/src/app.py": b"old app"})
+        self.write({".update/updateFailed.txt": b"a file couldn't be put back\n"}, self.data)
+        with mock.patch.object(selfupdate, "app_folder", return_value=self.app):
+            self.assertEqual(selfupdate.take_failure(), ("a file couldn't be put back", None, None))
+        self.assertEqual(self.tree()["src/app.py"], b"old app")
+        self.assertFalse(os.path.exists(os.path.join(self.app, ".update")), "nothing of it left in the app folder")
+
+    def test_kept_files_across_drives_go_back(self):
+        self.write({"src/app.py": b"new app"})
+        self.write({".update/updateFailed.txt": b"locked\n", ".update/old/src/app.py": b"old app"}, self.data)
+        with mock.patch.object(selfupdate, "app_folder", return_value=self.app), \
+                mock.patch.object(selfupdate.os, "replace", side_effect=OSError(None, "other drive", None, 17)):
+            self.assertEqual(selfupdate.take_failure(), ("locked", None, None))
+        self.assertEqual(self.tree()["src/app.py"], b"old app")
 
     def test_the_start_looks_where_the_helper_writes(self):
         from src import tray
@@ -656,14 +701,120 @@ class DataFolder(Base):
         self.assertTrue(os.path.isfile(os.path.join(self.data, tray.UPDATE_NOTE)))
 
     def test_the_message(self):
+        # (at the next start: once; the kept files put back; those that can't: where they are)
         from src import tray
         said = []
         self.write({".update/updateFailed.txt": b"locked\n", ".update/old/src/app.py": b"old app"}, self.data)
-        with mock.patch.object(tray.G, "message_box", side_effect=lambda text, flags: said.append((text, flags))):
+        with mock.patch.object(selfupdate, "app_folder", return_value=self.app), \
+                mock.patch.object(tray.G, "message_box", side_effect=lambda text, flags: said.append((text, flags))):
             tray.TrayApp.tell_update_failed(None)
             tray.TrayApp.tell_update_failed(None)
-        self.assertEqual(said, [("The last update failed: locked\n\nFiles that couldn't be put back are in:\n"
-                                 + os.path.join(self.stage, "old"), tray.G.MB_OK | tray.G.MB_ICONWARNING)], "once")
+            self.write({".update/updateFailed.txt": b"locked\n", ".update/old/src/app.py": b"old app"}, self.data)
+            with mock.patch.object(selfupdate.os, "replace", side_effect=PermissionError(13, "in use")):
+                tray.TrayApp.tell_update_failed(None)
+        flags = tray.G.MB_OK | tray.G.MB_ICONWARNING
+        self.assertEqual(said, [("The last update failed: locked", flags),
+                                ("The last update failed: locked\n\nFiles that couldn't be put back are in:\n"
+                                 + os.path.join(self.stage, "old"), flags)],
+                         "once each; the old app.py back the first time")
+        self.assertEqual(self.tree()["src/app.py"], b"old app")
+
+class Log(Base):
+    # (user's: a scrollable log of exactly what the update does, so a failed one can be debugged)
+    def test_prepare_logs_each_step_and_writes_it_to_the_update_folder(self):
+        body = make_zip()
+        lines = []
+        stage = selfupdate.prepare(self.latest(body), self.app, fetch_zip=lambda url: body, how="files",
+                                   log=lines.append)
+        text = "\n".join(lines)
+        for want in (f"Update Now: {P} ", "this copy: " + self.app, "the way: its files", "the update folder: " +
+                     self.stage, "downloading " + update.zip_url("1.0.9"), f"downloaded {len(body):,} bytes",
+                     "checking it", f"the zip is {P} 1.0.9: 6 files", "unpacked src/app.py (7 bytes)",
+                     "the plan: 6 files put in, 3 removed", "to remove: src/gone.py", "update_apply.py"):
+            self.assertIn(want, text)
+        self.assertRegex(lines[0], r"^\d\d:\d\d:\d\d  Update Now")
+        with open(os.path.join(stage, "update.log"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read().splitlines(), lines, "the same lines in update.log")
+
+    def test_a_failed_prepare_logs_up_to_the_failure(self):
+        body = make_zip(version="1.0.8")
+        lines = []
+        with self.assertRaises(ValueError):
+            selfupdate.prepare(self.latest(body), self.app, fetch_zip=lambda url: body, how="files", log=lines.append)
+        self.assertIn("checking it", lines[-1], "the dialog adds why")
+        self.assertFalse(os.path.exists(self.stage), "nothing left")
+
+    def test_the_helper_logs_each_file_and_a_failure_and_keeps_the_log(self):
+        body = make_zip()
+        stage = selfupdate.prepare(self.latest(body), self.app, fetch_zip=lambda url: body, how="files")
+        real, calls = os.replace, []
+
+        def replace(a, b):
+            calls.append(a)
+            if len(calls) == 13:  # (src/tests/test_a.py, a new one, after src/app.py)
+                raise PermissionError(13, "in use")
+            return real(a, b)
+        with mock.patch.object(update_apply, "wait_for", return_value=True), \
+                mock.patch.object(update_apply, "start_app"), mock.patch.object(update_apply.os, "replace", replace), \
+                mock.patch.object(update_apply, "PUT_BACK_S", 0):
+            self.assertEqual(update_apply.main(["x", "4321", self.app, stage, "pythonw.exe", "app.pyw"]), 1)
+        self.assertEqual(sorted(os.listdir(stage)), ["update.log", "updateFailed.txt"])
+        with open(os.path.join(stage, "update.log"), encoding="utf-8") as fh:
+            text = fh.read()
+        for want in (f"Update Now: {P} ", "waits for the app (pid 4321) to quit", "the app quit",
+                     "swapping 6 files in, 3 out", "  removed src/gone.py", "  replaced src/app.py",
+                     "  added README.images/settings.png", "failed at src/tests/test_a.py: in use; putting every file back",
+                     "  put back src/app.py", "  took out the new README.images/settings.png", "FAILED: in use",
+                     "keeps updateFailed.txt and this log", "starting the app again: pythonw.exe app.pyw"):
+            self.assertIn(want, text)
+
+    def test_start_adds_its_steps(self):
+        body = make_zip()
+        stage = selfupdate.prepare(self.latest(body), self.app, fetch_zip=lambda url: body, how="files")
+        lines = []
+        with mock.patch("subprocess.Popen"), mock.patch("src.app.signal_quit") as quit_app:
+            selfupdate.start(stage, log=lines.append)
+        quit_app.assert_called_once_with()
+        self.assertIn("starting the helper: ", lines[0])
+        self.assertIn("update_apply.py", lines[0])
+        self.assertIn(f"{P} quits now", lines[1])
+        with open(os.path.join(stage, "update.log"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read().splitlines()[-2:], lines, "added to update.log")
+
+    def test_the_message_names_the_log(self):
+        from src import tray
+        said = []
+        self.write({".update/updateFailed.txt": b"locked\n", ".update/update.log": b"12:00:00  x\n"}, self.data)
+        with mock.patch.object(selfupdate, "app_folder", return_value=self.app), \
+                mock.patch.object(tray.G, "message_box", side_effect=lambda text, flags: said.append(text)):
+            tray.TrayApp.tell_update_failed(None)
+        self.assertEqual(said, ["The last update failed: locked\n\nThe update's log:\n"
+                                + os.path.join(self.stage, "update.log")])
+
+    def test_a_success_removes_the_log_with_the_update_folder(self):
+        body = make_zip()
+        stage = selfupdate.prepare(self.latest(body), self.app, fetch_zip=lambda url: body, how="files")
+        with mock.patch.object(update_apply, "wait_for", return_value=True), mock.patch.object(update_apply, "start_app"):
+            self.assertEqual(update_apply.main(["x", "4321", self.app, stage, "pythonw.exe", "app.pyw"]), 0)
+        self.assertFalse(os.path.exists(stage))
+
+    def test_the_start_keeps_the_log_and_tells_where(self):
+        self.write({"src/app.py": b"new app"})
+        self.write({".update/updateFailed.txt": b"locked\n", ".update/update.log": b"12:00:00  the helper\n",
+                    ".update/old/src/app.py": b"old app", ".update/new/x.py": b"x"}, self.data)
+        log = os.path.join(self.stage, "update.log")
+        with mock.patch.object(selfupdate, "app_folder", return_value=self.app):
+            self.assertEqual(selfupdate.take_failure(), ("locked", None, log))
+        self.assertEqual(list(self.tree(self.stage)), ["update.log"], "only the log stays")
+        with open(log, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertTrue(text.startswith("12:00:00  the helper\n"))
+        self.assertIn("put back " + os.path.join("src", "app.py"), text, "the put-back added to it")
+        body = make_zip()
+        selfupdate.prepare(self.latest(body), self.app, fetch_zip=lambda url: body, how="files")
+        with open(log, encoding="utf-8") as fh:
+            self.assertNotIn("the helper\n", fh.read(), "the next Update Now's log replaces it")
+
 
 class CheckZip(Base):
     def check(self, body, version="1.0.9"):
@@ -751,6 +902,24 @@ class Prepare(Base):
         self.assertNotIn("new/stale.py", self.tree(stage))
         self.assertNotIn("updateFailed.txt", self.tree(stage))
 
+    def test_kept_files_go_back_before_the_update_folder_is_cleared(self):
+        # (code review: clearing the update folder deleted the old files a failed update had kept)
+        self.write({"src/app.py": b"half"})
+        self.write({".update/old/src/app.py": b"old app"}, self.data)
+        body = make_zip()
+        stage = selfupdate.prepare(self.latest(body), self.app, fetch_zip=lambda url: body)
+        self.assertEqual(self.tree()["src/app.py"], b"old app")
+        self.assertNotIn("old/src/app.py", self.tree(stage))
+
+    def test_kept_files_that_can_t_go_back_stop_update_now(self):
+        self.write({".update/old/src/app.py": b"old app"}, self.data)
+        fetch = mock.Mock()
+        with mock.patch.object(selfupdate.os, "replace", side_effect=PermissionError(13, "in use")), \
+                self.assertRaisesRegex(OSError, "couldn't be put back"):
+            selfupdate.prepare(self.latest(b"x"), self.app, fetch_zip=fetch)
+        fetch.assert_not_called()
+        self.assertEqual(self.tree(self.stage), {"old/src/app.py": b"old app"}, "never deleted")
+
     def test_the_helper_command(self):
         from src import startup
         cmd = selfupdate.helper_command(r"C:\App\.update", pid=4321)
@@ -800,6 +969,45 @@ class Apply(Base):
         self.assertEqual({k: v for k, v in self.tree().items() if not k.startswith(".update/")}, before,
                          "all or nothing")
 
+    def test_a_held_file_is_tried_again_while_putting_back(self):
+        # (user's: a failed update reverts the app) a file held a moment (a virus scanner) goes back on a later try
+        stage = self.staged()
+        before = {k: v for k, v in self.tree().items() if not k.startswith(".update/")}
+        real, calls, held = os.replace, [], []
+
+        def replace(a, b):
+            calls.append(a)
+            if len(calls) == 6:
+                raise PermissionError(13, "in use")
+            if len(calls) > 6 and os.sep + "old" + os.sep in a and len(held) < 2:
+                held.append(a)
+                raise PermissionError(13, "held")
+            return real(a, b)
+        with mock.patch.object(update_apply.os, "replace", replace), mock.patch.object(update_apply, "PUT_BACK_S", 5), \
+                self.assertRaises(PermissionError):
+            update_apply.apply(self.app, stage)
+        self.assertEqual(len(held), 2)
+        self.assertEqual({k: v for k, v in self.tree().items() if not k.startswith(".update/")}, before,
+                         "all back")
+        self.assertEqual(self.tree(os.path.join(stage, "old")), {}, "nothing kept")
+
+    def test_a_file_that_stays_held_is_kept_after_the_tries(self):
+        import time
+        stage = self.staged()
+        real, calls = os.replace, []
+
+        def replace(a, b):
+            calls.append(a)
+            if len(calls) == 13 or (len(calls) > 13 and a.endswith("app.py")):  # (13: after src/app.py is in)
+                raise PermissionError(13, "in use")
+            return real(a, b)
+        t = time.monotonic()
+        with mock.patch.object(update_apply.os, "replace", replace), \
+                mock.patch.object(update_apply, "PUT_BACK_S", 0.6), self.assertRaises(PermissionError):
+            update_apply.apply(self.app, stage)
+        self.assertLess(time.monotonic() - t, 3, "tried for PUT_BACK_S, all files together")
+        self.assertEqual(self.tree(os.path.join(stage, "old")), {"src/app.py": b"old app"}, "kept for the next start")
+
     def test_an_unsafe_plan_changes_nothing(self):
         stage = self.staged()
         before = {k: v for k, v in self.tree().items() if not k.startswith(".update/")}
@@ -826,7 +1034,8 @@ class Apply(Base):
                 mock.patch.object(update_apply, "apply", side_effect=PermissionError("in use")):
             self.assertEqual(update_apply.main(["x", "1", self.app, stage, "pythonw.exe", "app.pyw"]), 1)
         self.assertEqual(self.note(), "in use\n")
-        self.assertEqual(os.listdir(stage), ["updateFailed.txt"], "new/, the zip and the plan removed")
+        self.assertEqual(sorted(os.listdir(stage)), ["update.log", "updateFailed.txt"],
+                         "new/, the zip and the plan removed, the log kept")
         popen.assert_called_once()
         self.assertEqual({k: v for k, v in self.tree().items() if not k.startswith(".update/")}, before)
 
@@ -843,7 +1052,8 @@ class Apply(Base):
         names = {a.name for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom)) for a in n.names}
         levels = [n.level for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)]
         self.assertFalse(any(levels), "no relative imports: it runs from the update folder, alone")
-        self.assertLessEqual(names, {"json", "os", "sys", "ctypes", "shutil", "subprocess", "hashlib", "zipfile", "io"}, names)
+        self.assertLessEqual(names, {"json", "os", "sys", "ctypes", "shutil", "subprocess", "hashlib", "zipfile", "io",
+                                     "time"}, names)
 
 
 if __name__ == "__main__":

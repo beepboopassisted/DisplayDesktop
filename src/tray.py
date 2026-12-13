@@ -398,8 +398,9 @@ class TrayApp(G.Window):
         from . import selfupdate
         found = selfupdate.take_failure()
         if found:
-            why, kept = found
-            text = L.f("msg.updateFailed", why) + ("\n\n" + L.f("msg.updateKept", kept) if kept else "")
+            why, kept, log = found
+            text = L.f("msg.updateFailed", why) + ("\n\n" + L.f("msg.updateKept", kept) if kept else "") + \
+                ("\n\n" + L.f("msg.updateLog", log) if log else "")  # (user's: the log, to debug it)
             G.message_box(text, G.MB_OK | G.MB_ICONWARNING)
 
     # ------------------------------------------------------------ files that can't be read at all

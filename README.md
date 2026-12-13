@@ -1,4 +1,4 @@
-# DisplayDesktop 1.3.0
+# DisplayDesktop 1.3.1
 
 **Give every screen its own desktops.** Per-monitor virtual desktops for Windows: flip through virtual desktops on the monitor you're working on while your other screens keep showing exactly what they were. Made for multi-monitor setups.
 
@@ -8,7 +8,7 @@
 
 ## Features
 
-**No installer, just [download](../../releases/download/1.3.0/DisplayDesktop-1.3.0.zip) and `run`. No dependencies except Python.**
+**No installer, just [download](../../releases/download/1.3.1/DisplayDesktop-1.3.1.zip) and `run`. No dependencies except Python.**
 
 - **Per-Screen Desktops** - Each monitor has its own desktops. Switching changes only the screen under your mouse.
 - **Desktops On Demand** - The Overview shows every desktop on every monitor, with previews. Add and delete desktops in the Overview. Drag windows or desktops to rearrange them.
@@ -65,7 +65,7 @@ DisplayDesktop starts in the system tray (two blue screens icon): click it for t
         - **Machine-code Scan** (Faster & Experimental) - Lists windows with less CPU. Off by default.
         - **Show Console** - Shows a log of what DisplayDesktop does.
         - **Recovery** - Shows what is wrong with each settings file. Restore hidden windows, clear desktops (one desktop per monitor; deletes the saved layout of the displays attached now, or with **Clear All** of every set of displays), recreate the settings files, or quit.
-    - **Check For Updates** - Checks GitHub for a newer version. **Update Now** downloads it, replaces this copy and restarts DisplayDesktop.
+    - **Check For Updates** - Checks GitHub for a newer version. **Update Now** downloads it, replaces this copy and restarts DisplayDesktop, logging each step.
 - **Exit** - Quits. Everything comes back at the next start.
 
 ## Encryption (Optional)

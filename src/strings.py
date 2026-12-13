@@ -57,7 +57,10 @@ _TEXT = {
     "update.now": "Update Now",
     "update.downloading": "Downloading and checking {0}...",
     "update.restarting": "Restarting to finish the update to {0}...",
-    "update.updateFailed": "The update failed: {0}\n\nNothing was changed.",
+    # (user's: Update Now failing makes the button Download Now, in that dialog only)
+    "update.updateFailed": "Update failed. Something is wrong. Download Now gets a new zip: reinstall DisplayDesktop "
+                           "from it.",
+    "update.downloadNow": "Download Now",
     "settings.folder": "Settings Folder",
     "settings.apply": "Apply",
     "settings.default": "Default",
@@ -81,6 +84,7 @@ _TEXT = {
     "key.hide": "Hide",
     "msg.updateFailed": "The last update failed: {0}",
     "msg.updateKept": "Files that couldn't be put back are in:\n{0}",
+    "msg.updateLog": "The update's log:\n{0}",
     "msg.encryptFail": "Some files could not be rewritten (in use, or encrypted with another key):\n\n{0}",
     "recovery.title": "DisplayDesktop Recovery",
     "recovery.unreadable": "Some settings files can't be read (see below). Quit, recreate them (they are "
