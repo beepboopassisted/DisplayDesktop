@@ -15,37 +15,59 @@ from src import tray as T
 
 class TrayMenu(unittest.TestCase):
     def build(self, chosen: int = 0):
-        # Runs TrayApp.show_menu on a stand-in app; returns the appended items, the commands run and
-        # the app (its menu painter is a stand-in).
-        items, ran = [], []
+        # Runs TrayApp.show_menu on a stand-in app; returns the items appended ((menu, flags, ID), a submenu's item:
+        # (menu, "sub", ID, its menu); menus are 1, 2, ... as made), the commands run and the app (its menu painter
+        # is a stand-in).
+        items, ran, made = [], [], []
         app = SimpleNamespace(hwnd=0, run_command=ran.append, _menu_painter=None)
-        with mock.patch.object(T.G, "CreatePopupMenu", return_value=1),                 mock.patch.object(T.G, "AppendMenuW", side_effect=lambda m, fl, i, s: items.append((fl, i, s)) or 1),                 mock.patch.object(T.G, "TrackPopupMenu", return_value=chosen),                 mock.patch.object(T.G, "SetForegroundWindow"), mock.patch.object(T.G, "PostMessageW"),                 mock.patch.object(T.G, "DestroyMenu"), mock.patch.object(T.N, "cursor_pos", return_value=(0, 0)),                 mock.patch.object(T.TM, "MenuPainter") as painter:
+        with mock.patch.object(T.G, "CreatePopupMenu", side_effect=lambda: made.append(len(made) + 1) or made[-1]), \
+                mock.patch.object(T.G, "AppendMenuW", side_effect=lambda m, fl, i, s: items.append((m, fl, i)) or 1), \
+                mock.patch.object(T.TM, "append_submenu",
+                                  side_effect=lambda m, i, sub: items.append((m, "sub", i, sub)) or True), \
+                mock.patch.object(T.G, "TrackPopupMenu", return_value=chosen) as track, \
+                mock.patch.object(T.G, "SetForegroundWindow"), mock.patch.object(T.G, "PostMessageW"), \
+                mock.patch.object(T.G, "DestroyMenu") as destroy, \
+                mock.patch.object(T.N, "cursor_pos", return_value=(0, 0)), \
+                mock.patch.object(T.TM, "MenuPainter") as painter:
             T.TrayApp.show_menu(app)
-        self.painter = painter
+        self.painter, self.track, self.destroy = painter, track, destroy
         return items, ran, app
 
     def test_order_labels_and_dividers(self):
         menu = T.TrayApp.menu_items()
         self.assertEqual([it.id if it else None for it in menu],
-                         [T.ID_OVERVIEW, T.ID_PREV, T.ID_NEXT, None, T.ID_LOAD, T.ID_EDIT, T.ID_SAVE, None,
-                          T.ID_SETTINGS, None, T.ID_EXIT])
+                         [T.ID_OVERVIEW, T.ID_PREV, T.ID_NEXT, None, T.ID_PROFILE, None, T.ID_LOAD, T.ID_EDIT,
+                          T.ID_SAVE, None, T.ID_SETTINGS, None, T.ID_EXIT])
         shown = {it.id: (it.label, it.keys, it.arrow) for it in menu if it}
         self.assertEqual(shown[T.ID_OVERVIEW], ("Overview", "Ctrl+Alt+", "up"))
         self.assertEqual(shown[T.ID_PREV], ("Left", "Ctrl+Alt+", "left"))
         self.assertEqual(shown[T.ID_NEXT], ("Right", "Ctrl+Alt+", "right"))
+        self.assertEqual(shown[T.ID_PROFILE], ("Default", "", ""), "no profile in use: the default one")
         self.assertEqual(shown[T.ID_SETTINGS], ("Settings", "", ""))
-        self.assertEqual(len(shown), len(menu) - 3, "menu IDs must be unique")
+        self.assertEqual(len(shown), len(menu) - 4, "menu IDs must be unique")
         self.assertTrue(all(it.label and not it.label.startswith("menu.") for it in menu if it),
                         "every label must come from strings.py")
 
     def test_every_item_and_divider_is_owner_drawn_in_menu_order(self):
         items, _, app = self.build()
-        own = T.TM.MF_OWNERDRAW
-        self.assertTrue(all(fl & own for fl, _, _ in items))
-        layout = [None if fl & T.TM.MF_SEPARATOR else i for fl, i, _ in items]
-        self.assertEqual(layout, [it.id if it else None for it in T.TrayApp.menu_items()])
+        menu = T.TrayApp.menu_items()
+
+        def layout(m):
+            return [x[2] if x[1] == "sub" or not x[1] & T.TM.MF_SEPARATOR else None for x in items if x[0] == m]
+        self.assertTrue(all(x[1] & T.TM.MF_OWNERDRAW for x in items if x[1] != "sub"))
+        self.assertEqual(layout(1), [it.id if it else None for it in menu])
+        sub = next(x[3] for x in items if x[1] == "sub")
+        self.assertEqual(layout(sub), [it.id if it else None for it in next(it.sub for it in menu if it and it.sub)],
+                         "the profile item's submenu")
+        self.assertEqual([c[0] for c in self.destroy.call_args_list], [(1,)], "one DestroyMenu: its submenu with it")
+        self.assertEqual({it.id for it in self.painter.call_args[0][1]}, {it.id for it in T.TM.all_items(menu)},
+                         "the painter draws the submenu's items too")
         self.painter.return_value.close.assert_called_once()
         self.assertIsNone(app._menu_painter, "the painter is dropped when the menu closes")
+
+    def test_the_menu_is_right_to_left_so_its_submenu_opens_on_the_left(self):
+        self.build()
+        self.assertTrue(self.track.call_args[0][1] & T.TM.TPM_LAYOUTRTL)
 
     def test_chosen_item_is_run(self):
         _, ran, _ = self.build(chosen=T.ID_NEXT)
@@ -77,13 +99,41 @@ class TrayMenu(unittest.TestCase):
             T.TrayApp.run_command(app, cmd)
         return app, box
 
-    def test_load_desktops_asks_first(self):
-        app, box = self.run_with_answer(T.ID_LOAD, 7)
-        self.assertIn("Load desktops?", box.call_args[0][0])
-        self.assertTrue(box.call_args[0][1] & T.G.MB_DEFBUTTON2, "No is the default")
+    def test_load_asks_first_with_auto_restore_applications(self):
+        # (user's: Load's question has an "Auto-Restore Applications" checkbox) No: nothing loaded; Yes: loaded,
+        # starting the saved apps only while it is ticked; ticked as last answered (setting LoadApps, on by default)
+        from src import restore_window as RW
+        stored = {"LoadApps": True}
+        for answer, start in ((None, None), (True, True), (False, False), (True, True)):
+            app = SimpleNamespace(exiting=False, mgr=mock.Mock(), _asking_unreadable=False)
+            app._ask_load = lambda: T.TrayApp._ask_load(app)
+            app.mgr.load_desktops.return_value = 0
+            before = stored["LoadApps"]
+            with mock.patch.object(RW, "ask_load", return_value=answer) as ask, \
+                    mock.patch.object(T.settings, "get", side_effect=stored.get), \
+                    mock.patch.object(T.settings, "set", side_effect=stored.__setitem__), \
+                    mock.patch.object(T.console, "log") as log:
+                T.TrayApp.run_command(app, T.ID_LOAD)
+            ask.assert_called_once_with(before)
+            if start is None:
+                app.mgr.load_desktops.assert_not_called()
+                self.assertEqual(stored["LoadApps"], before, "No: the checkbox's change not kept")
+            else:
+                app.mgr.load_desktops.assert_called_once_with(start_apps=start)
+                self.assertEqual(stored["LoadApps"], start, "kept for the next Load")
+                self.assertEqual(log.call_args[0][0], "Loaded saved desktops." if start else
+                                 "Loaded saved desktops (Auto-Restore Applications off: no apps started).")
+        app = SimpleNamespace(exiting=False, mgr=mock.Mock(), _asking_unreadable=False)
+        app._ask_load = lambda: T.TrayApp._ask_load(app)
+
+        def quit_meanwhile(apps):
+            app.exiting = True
+            return False
+        with mock.patch.object(RW, "ask_load", side_effect=quit_meanwhile), \
+                mock.patch.object(T.settings, "get", return_value=True), mock.patch.object(T.settings, "set") as put:
+            T.TrayApp.run_command(app, T.ID_LOAD)
         app.mgr.load_desktops.assert_not_called()
-        app, _ = self.run_with_answer(T.ID_LOAD, T.G.IDYES)
-        app.mgr.load_desktops.assert_called_once()
+        put.assert_not_called()
 
     def test_exit_asks_if_you_are_sure(self):
         app, box = self.run_with_answer(T.ID_EXIT, 7)
@@ -380,7 +430,8 @@ class TrayMenu(unittest.TestCase):
         from src import strings as L
         text = L.t("msg.clearConfirm")
         self.assertIn("Clear Current Displays: only for the displays attached now", text)
-        self.assertIn("kept.\n\nClear All: for every set of displays.", text, "a blank row between the two")
+        self.assertIn("kept.\n\nClear All: for every set of displays, and every profile is deleted.", text,
+                      "a blank row between the two")
         for button, want in ((RW.ID_CLEAR_CURRENT, "current"), (RW.ID_CLEAR_ALL, "all"), (RW.IDCANCEL, None),
                              (RW.IDOK, None), ("close", None)):
             with mock.patch.object(RW.G, "SetForegroundWindow"):
@@ -405,6 +456,58 @@ class TrayMenu(unittest.TestCase):
             finally:
                 if win.hwnd:
                     win.destroy()
+
+    def test_the_load_question_has_auto_restore_applications_and_no_by_default(self):
+        from src import restore_window as RW
+        from src import strings as L
+        for apps in (True, False):
+            for button, want in ((RW.G.IDYES, apps), ("clicked", not apps), (RW.IDNO, None), (RW.IDCANCEL, None),
+                                 (RW.IDOK, None), ("close", None)):
+                with mock.patch.object(RW.G, "SetForegroundWindow"):
+                    win = RW.LoadWindow(apps)
+                try:
+                    c = win._controls
+                    titles = {cid: RW.N.get_title(h) for cid, h in c.items()}
+                    self.assertEqual(RW.N.get_title(win.hwnd), "Load Desktops")
+                    self.assertEqual(titles[RW.ID_TEXT], L.t("msg.loadConfirm"))
+                    self.assertIn("Load desktops?", titles[RW.ID_TEXT])
+                    self.assertEqual((titles[RW.ID_LOAD_APPS], titles[RW.G.IDYES], titles[RW.IDNO]),
+                                     ("Auto-Restore Applications", "Yes", "No"))
+                    box = c[RW.ID_LOAD_APPS]
+                    self.assertEqual(RW.N.get_style(box) & 0xF, RW.BS_AUTOCHECKBOX)
+                    self.assertEqual(RW.G.SendMessageW(box, RW.BM_GETCHECK, 0, None), int(apps), "as last answered")
+                    self.assertTrue(RW.N.get_style(c[RW.IDNO]) & RW.BS_DEFPUSHBUTTON, "No is the default")
+                    self.assertFalse(RW.N.get_style(c[RW.G.IDYES]) & RW.BS_DEFPUSHBUTTON)
+                    text_rc, box_rc, yes_rc, no_rc = (RW.N.get_window_rect(c[i]) for i in
+                                                      (RW.ID_TEXT, RW.ID_LOAD_APPS, RW.G.IDYES, RW.IDNO))
+                    self.assertLessEqual(text_rc[3], box_rc[1], "the text above the checkbox")
+                    self.assertLessEqual(box_rc[3], yes_rc[1], "the checkbox above the buttons")
+                    self.assertLessEqual(yes_rc[2], no_rc[0], "Yes left of No")
+                    if button == "clicked":
+                        RW.G.SendMessageW(box, 0x00F5, 0, None)  # (BM_CLICK: the checkbox clicked, then Yes)
+                        self.assertTrue(win.hwnd, "a click on the checkbox answers nothing")
+                        win.on_message(RW.G.WM_COMMAND, RW.G.IDYES, 0)
+                    elif button == "close":
+                        win.on_message(RW.G.WM_CLOSE, 0, 0)
+                    else:
+                        win.on_message(RW.G.WM_COMMAND, button, 0)
+                    self.assertEqual(win.choice, want, button)
+                    self.assertFalse(win.hwnd, "closed once answered")
+                finally:
+                    if win.hwnd:
+                        win.destroy()
+
+    def test_ask_load_shows_the_question_ticked_as_given(self):
+        from src import restore_window as RW
+        with mock.patch.object(RW, "LoadWindow") as made, mock.patch.object(RW.G, "run_until"):
+            made.return_value = SimpleNamespace(hwnd=0, choice=False)
+            self.assertIs(RW.ask_load(True), False, "the answer: its checkbox")
+        made.assert_called_once_with(True, owner=0)
+        with mock.patch.object(RW, "LoadWindow", side_effect=OSError("no window")):
+            self.assertIsNone(RW.ask_load(True), "it can't open: nothing loaded, never an error")
+        with mock.patch.object(RW.N, "pick_screen", return_value=None), mock.patch.object(RW, "LoadWindow") as made:
+            self.assertIsNone(RW.ask_load(True), "no display")
+        made.assert_not_called()
 
     def test_overview_item_toggles_the_overview(self):
         mgr = mock.Mock()
@@ -472,7 +575,7 @@ class TrayStartup(unittest.TestCase):
     # after the first sync does (nothing real is created).
 
     def start(self, fail_after_sync: bool = False, error_during_sync: bool = False, unreachable=None,
-              recovery_quit: bool = False, values=None):
+              recovery_quit: bool = False, values=None, at_signin: bool = False):
         order, seen_choice = [], []
         holder = {}
         mgr = mock.Mock()
@@ -534,7 +637,7 @@ class TrayStartup(unittest.TestCase):
             p.start()
         try:
             try:
-                app = T.TrayApp()
+                app = T.TrayApp(at_signin=at_signin)
             except (RuntimeError, T.StartCancelled) as exc:
                 return order, seen_choice, exc
             return order, seen_choice, app
@@ -553,13 +656,17 @@ class TrayStartup(unittest.TestCase):
         order, _, _ = self.start()
         self.assertLess(order.index("gpu set up"), order.index("first sync"), order)
 
-    def test_auto_restore_applications_on_start_in_effect_starts_the_apps_and_sets_windows_option(self):
+    def test_auto_restore_applications_on_startup_restores_only_at_the_sign_in_start(self):
+        # (user's: it no longer restores when DisplayDesktop is just started, only at the start with Windows: the
+        # Startup shortcut's --startup)
         for on in (True, False):
-            with mock.patch.object(T.settings, "auto_restore", return_value=on), \
-                    mock.patch.object(T.startup, "follow_auto_restore", return_value=False) as follow:
-                _, _, app = self.start(values={"UseGpu": True})
-            self.assertIs(app.mgr.restore_apps, on)
-            follow.assert_called_with(on)
+            for signin in (True, False):
+                with mock.patch.object(T.settings, "auto_restore", return_value=on), \
+                        mock.patch.object(T.startup, "follow_auto_restore", return_value=False) as follow:
+                    _, _, app = self.start(values={"UseGpu": True}, at_signin=signin)
+                self.assertIs(app.mgr.restore_apps, on and signin, (on, signin))
+                self.assertIs(app.mgr.restore_at_start, on and signin, (on, signin))
+                follow.assert_called_with(on)
 
     def test_a_failure_after_the_first_sync_shows_the_windows_again(self):
         order, _, result = self.start(fail_after_sync=True)
@@ -671,13 +778,15 @@ class LazyUi(unittest.TestCase):
         import os
         import subprocess
         import sys
-        code = ("import sys\n"
+        # (what a bare `import ctypes` loads doesn't count: Python 3.14's ctypes imports sysconfig and more)
+        code = ("import sys, ctypes\n"
+                "base = set(sys.modules)\n"
                 "from types import SimpleNamespace as S\n"
                 "import src.tray as T\n"
-                "lazy = ('src.overview', 'src.settings_window', 'src.restore_window')\n"
-                "heavy = [m for m in ('typing', 'dataclasses', 'inspect', 'hashlib', 'shutil', 'uuid', 'bz2', 'lzma')\n"
-                "         if m in sys.modules]\n"
-                "import ctypes\n"
+                "lazy = ('src.overview', 'src.settings_window', 'src.restore_window', 'src.profile_window',\n"
+                "        'src.profiles')\n"
+                "heavy = [m for m in ('typing', 'dataclasses', 'inspect', 'hashlib', 'shutil', 'uuid', 'bz2', 'lzma',\n"
+                "                     'unicodedata') if m in sys.modules and m not in base]\n"
                 "loaded = ctypes.WinDLL('kernel32').GetModuleHandleW\n"
                 "loaded.argtypes, loaded.restype = [ctypes.c_wchar_p], ctypes.c_void_p\n"
                 "heavy += [d for d in ('libcrypto-1_1.dll', 'bcrypt.dll', 'crypt32.dll', '_lzma.pyd', 'pdh.dll')\n"
@@ -690,16 +799,17 @@ class LazyUi(unittest.TestCase):
                 "T.TrayApp._stop_and_restore(app)\n"
                 "end = [m for m in lazy if m in sys.modules]\n"
                 "names = [getattr(T, n).__name__ for n in ('Overview', 'SettingsWindow', 'RestoreWindow',\n"
-                "                                          'RecoveryWindow', 'KeyWindow')]\n"
-                "ui_heavy = [m for m in ('typing', 'dataclasses', 'inspect') if m in sys.modules]\n"
+                "                                          'RecoveryWindow', 'KeyWindow', 'NameWindow')]\n"
+                "ui_heavy = [m for m in ('typing', 'dataclasses', 'inspect') if m in sys.modules and m not in base]\n"
                 "print(start, open_, end, app.exiting, names, sorted(m for m in lazy if m in sys.modules), ui_heavy)\n")
         repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         out = subprocess.run([sys.executable, "-B", "-c", code], cwd=repo, capture_output=True, text=True,
                              timeout=60, creationflags=0x08000000)  # CREATE_NO_WINDOW
         self.assertEqual(out.stderr, "")
         self.assertEqual(out.stdout.strip(), "[] False [] True ['Overview', 'SettingsWindow', 'RestoreWindow', "
-                                             "'RecoveryWindow', 'KeyWindow'] ['src.overview', "
-                                             "'src.restore_window', 'src.settings_window'] []")
+                                             "'RecoveryWindow', 'KeyWindow', 'NameWindow'] ['src.overview', "
+                                             "'src.profile_window', 'src.profiles', 'src.restore_window', "
+                                             "'src.settings_window'] []")
         with self.assertRaises(AttributeError):
             T.NoSuchName  # noqa: B018
 

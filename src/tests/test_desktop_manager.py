@@ -2297,9 +2297,11 @@ class LoadFloatingWindows(Base):
         m.load_desktops()
         self.assertFalse(any(palette in s for dev in (D1, D2) for s in m.desktops_of(dev)),
                          "the palette is not a desktop window")
-        self.assertIn(m2, m.desktops_of(D1)[0], "by count: the program's only window takes its first saved place")
-        self.assertTrue(self.visible(m2) and self.visible(palette), "the palette comes with its main window")
+        self.assertIn(m2, m.desktops_of(D1)[1], "the window Save saved there: its own place (never m1's)")
+        self.assertFalse(self.visible(m2) or self.visible(palette), "hidden there, its palette with it")
         m.switch_to(D1, 1)
+        self.assertTrue(self.visible(m2) and self.visible(palette), "the palette comes with its main window")
+        m.switch_to(D1, 0)
         self.assertFalse(self.visible(m2) or self.visible(palette), "and hides with it")
 
 

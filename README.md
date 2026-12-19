@@ -1,4 +1,4 @@
-# DisplayDesktop 1.3.3
+# DisplayDesktop 1.4.0
 
 **Give every screen its own desktops.** Per-monitor virtual desktops for Windows: flip through virtual desktops on the monitor you're working on while your other screens keep showing exactly what they were. Made for multi-monitor setups.
 
@@ -8,13 +8,13 @@
 
 ## Features
 
-**No installer, just [download](../../releases/download/1.3.3/DisplayDesktop-1.3.3.zip) and `run`. No dependencies except Python.**
+**No installer, just [download](../../releases/download/1.4.0/DisplayDesktop-1.4.0.zip) and `run`. No dependencies except Python.**
 
 - **Per-Screen Desktops** - Each monitor has its own desktops. Switching changes only the screen under your mouse.
 - **Desktops On Demand** - The Overview shows every desktop on every monitor, with previews. Add and delete desktops in the Overview. Drag windows or desktops to rearrange them.
-- **Picks Up Where You Left Off** - Windows and desktops are remembered, even when DisplayDesktop quits or Windows shuts down. The next start puts everything back.
+- **Picks Up Where You Left Off** - Windows and desktops are remembered, even when Windows shuts down. At startup DisplayDesktop puts everything back and reopens the apps.
 - **Reopened Windows Go Back** - Close a window and open the app again: the new window goes back to the display, desktop and position the closed one had, as long as the same displays are attached. With several windows of one app, each keeps its own place.
-- **Save And Load Desktops** - **Save** remembers where every window is. **Load** puts it all back whenever you like. **Edit** changes what was saved.
+- **Save And Load Desktops** - **Save** remembers where every window is. **Load** puts it all back whenever you like, starting apps that aren't running. **Edit** changes what was saved. **Profiles** keep several saves side by side.
 - **Remembers Each Display Setup** - Windows and desktops are remembered separately for each set of displays, by display name. Attach or detach a display and every window goes back to where it was with those displays.
 
 ## Requirements
@@ -48,25 +48,27 @@ DisplayDesktop starts in the system tray (two blue screens icon): click it for t
 
 - **Overview** - All desktops on all monitors (`Ctrl+Alt+↑`).
 - **Left** / **Right** - Previous / next desktop under the mouse (`Ctrl+Alt+←/→`).
-- **Load** - Puts windows back where they were saved with the displays attached now.
-- **Edit** - Edit Saved Layout: move saved windows to other desktops and monitors, like in the Overview. Right-click a window to delete it. **Layout** picks which set of displays' save to edit. **Allow Resize** (per app): its windows also get their saved size back.
+- **Default** (the profile in use) - Profiles open to the left: each has its own saved desktops, used by Load, Edit and Save; the one in use is ticked. Click a profile to load it, the bin deletes one, **Add Profile** saves where every window is now as a new one.
+- **Load** - Puts windows back where they were saved with the displays attached now; with **Auto-Restore Applications** ticked, it also starts the saved apps that aren't running.
+- **Edit** - Edit Saved Layout: move saved windows to other desktops and monitors, like in the Overview. Right-click a window to delete it. **Layout** lists every profile with its saves for each set of displays: pick one to edit it, the bin deletes a layout or a profile (asked first). **Allow Resize** (per app): its windows also get their saved size back.
 - **Save** - Saves desktops and window positions for the displays attached now.
 - **Settings**
     - **Add To Start Menu** - Adds DisplayDesktop to the Start menu.
     - **Enable Overview Previews** - The Overview shows pictures of windows on other desktops (off: app icons).
     - **Use GPU Acceleration** - Runs the desktop slide on the graphics card each monitor is connected to.
     - **Start With Windows** - Starts at sign-in (the two options below need it).
-    - **Restore Applications When Displays Return** - Displays from the last shutdown attached again: their apps reopen in place.
-    - **Auto-Restore Applications** - Reopens apps in place at startup. Unknown displays: main display, desktop 1. Slower PCs: raise Delay.
+        - **Auto-Restore Applications On Startup** - At startup, puts windows back and reopens apps (unknown displays: main display). Not on manual starts.
+    - **Restore Applications When Displays Return** - Displays attached or detached: loads the profile's saved layout for them, starting its apps.
     - **Show Advanced** - Shows these options:
+        - **Layout Restore Delay** - Watches restored windows this long, putting back any their app moves. Slower PCs: raise it.
         - **Settings Folder** - Where settings are saved. **Apply** moves them there; **Default** moves them back. If both folders have settings, you pick which to keep.
         - **Encrypt Settings** - Type a key and **Apply** to encrypt every settings file. Unchecking decrypts them.
         - **Remember Key** - Remembers the key on this PC. Off: you're asked at every start.
         - **Machine-code Scan** (Faster & Experimental) - Lists windows with less CPU. Off by default.
         - **Show Console** - Shows a log of what DisplayDesktop does.
-        - **Recovery** - Shows what is wrong with each settings file. Restore hidden windows, clear desktops (one desktop per monitor; deletes the saved layout of the displays attached now, or with **Clear All** of every set of displays), recreate the settings files, or quit.
+        - **Recovery** - Shows what is wrong with each settings file. Restore hidden windows, clear desktops (one desktop per monitor; deletes the saved layout of the displays attached now, or with **Clear All** of every set of displays and every profile), recreate the settings files, or quit.
     - **Check For Updates** - Checks GitHub for a newer version. **Update Now** downloads it, replaces this copy and restarts DisplayDesktop, logging each step.
-- **Exit** - Quits. Everything comes back at the next start.
+- **Exit** - Quits; every hidden window comes back. At the next startup everything goes back to its desktop.
 
 ## Encryption (Optional)
 

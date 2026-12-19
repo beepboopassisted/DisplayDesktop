@@ -90,7 +90,8 @@ def windows_of(pid: int, cls: str | None = None, visible_only=False) -> list[int
 
 
 def dialog_of(pid: int) -> int:
-    d = windows_of(pid, "#32770", visible_only=True)
+    # a message box, or Load's question (its Yes and No: IDYES 6, IDNO 7 too)
+    d = windows_of(pid, "#32770", visible_only=True) or windows_of(pid, "DisplayDesktop.Load", visible_only=True)
     return d[0] if d else 0
 
 

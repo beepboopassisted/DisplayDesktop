@@ -4,6 +4,12 @@
 # Used to put windows back when they open again (also after a restart). The desktop each monitor
 # showed last is remembered separately, automatically (last_shown.py, showing.json).
 #
+# PROFILES (tray menu, the item above Load; profiles.py): independent saves, each like the whole save before
+# them. The file's own "Setups" = the default profile ("Default"); "Profiles": [{"Name", "Setups"}] the others,
+# in the order made; "Profile": the one in use (none: the default). Memory holds the profile in use's save
+# parsed (Save, Load, Edit and Clear work on it as before) and every other profile's "Setups" as read
+# (`_stash`, written back as it is). Allow Resize ("Resize") is one list for every profile.
+#
 # HWNDs change when an app or Windows restarts, so windows are matched by program and window class,
 # by count: the program's first window goes to the first one's place, the second to the second's,
 # whatever their titles (Order: when each window first appeared). Store apps all share one program:
@@ -37,17 +43,70 @@ NOT_READ_YET = -2  # WindowLayout.save: the save there can't be read right now (
 NOT_READABLE = -3  # ... and not because it is in use (a cloud file not available, no read right)
 LOCKED = -4        # ... because it is encrypted (Encrypt Settings) and no known key opens it
 CHANGED = -5       # write_edit: the save was read again meanwhile (the edit is of entries no longer there)
+NO_PROFILE = -6    # use_profile / delete_profile: no profile of that name (the save was read again meanwhile)
+BAD_NAME = -7      # create_profile: the name can't be a profile's (profiles.name_problem)
+TOO_MANY = -8      # create_profile: there are MAX_PROFILES already
+MAX_PROFILES = 10  # profiles besides the default one (user's rule: 10 at most)
 
 _FIELDS = ("Exe", "Class", "TitleHash", "Display", "Desktop", "WorkLeft", "WorkTop", "ShowCmd",
            "Left", "Top", "Right", "Bottom", "Order", "App")
-# App: a Store app window's app id (SHARED_HOSTS; tray "Edit" shows that app's name), written only when set
+# App: a packaged app window's app id (a Store app's (SHARED_HOSTS): tray "Edit" shows that app's name; Load starts a
+# packaged app by it), written only when set
 
 
 def resize_key(exe: str, title_hash_: str) -> tuple:
-    # An app as Allow Resize (tray Edit) knows it: its program (Store apps, SHARED_HOSTS: with their title
+    # An app as Allow Resize (tray Edit) knows it: its program (exe_key; Store apps, SHARED_HOSTS: with their title
     # hash, as matching counts them), whatever its window class and display layout
-    exe = exe.lower()
+    exe = exe_key(exe)
     return (exe, title_hash_ if os.path.basename(exe) in SHARED_HOSTS else "")
+
+
+@functools.lru_cache(maxsize=1024)
+def exe_key(exe: str) -> str:
+    # A program as matching knows it: its path lowercased. A packaged app's (under WindowsApps) package folder without
+    # its version and processor (Name_Version_Arch_ResourceId_PublisherId -> Name_PublisherId): an update moves the
+    # app to a new folder (packaged browsers, terminals) and its saved windows must still match
+    low = exe.lower()
+    i = low.find("\\windowsapps\\")
+    if i < 0:
+        return low
+    i += 13
+    j = low.find("\\", i)
+    parts = low[i:j].split("_") if j > i else ()
+    if len(parts) != 5 or not parts[0] or not parts[4]:
+        return low
+    return low[:i] + parts[0] + "_" + parts[4] + low[j:]
+
+
+_HEX = frozenset("0123456789abcdefABCDEF")
+
+
+def _guid_at(s: str, i: int) -> bool:
+    # s[i:i + 36] is a GUID (8-4-4-4-12 hex digits)
+    for k in range(36):
+        c = s[i + k]
+        if (c != "-") if k in (8, 13, 18, 23) else (c not in _HEX):
+            return False
+    return True
+
+
+@functools.lru_cache(maxsize=1024)
+def class_key(cls: str) -> str:
+    # A window class as matching knows it, without what frameworks change from run to run: a GUID (WPF's
+    # HwndWrapper[App;;<GUID>]: a new one for every window; Avalonia), a load address
+    # (ATL:<address>), handles (MFC's Afx:<instance>:<style>:<cursor>:<brush>:<icon>)
+    if cls.startswith(("Afx:", "ATL:")):
+        return cls[:4]
+    if len(cls) < 36 or "-" not in cls:
+        return cls
+    out, i, n = [], 0, len(cls)
+    while i < n:
+        if i + 36 <= n and cls[i + 8] == "-" and _guid_at(cls, i):
+            i += 36
+        else:
+            out.append(cls[i])
+            i += 1
+    return "".join(out)
 
 
 def setup_key(names) -> tuple:
@@ -62,6 +121,54 @@ def read_setups(data: dict) -> list[tuple[tuple, dict]]:
         if isinstance(s, dict) and isinstance(s.get("Displays"), list):
             out.append((setup_key(str(n) for n in s["Displays"] if isinstance(n, str)), s))
     return out
+
+
+def read_profiles(data: dict) -> tuple[list[str], dict[str, list]]:
+    # The profiles of a layout.json ("Profiles": [{"Name", "Setups"}]): their names in the file's order and
+    # name -> its "Setups"; odd ones (no name that can be shown, a name used twice) skipped
+    listed = data.get("Profiles")
+    if not isinstance(listed, list) or not listed:
+        return [], {}
+    from . import profiles  # (only for a file with profiles: unicodedata)
+    names, setups, keys = [], {}, set()
+    for p in listed:
+        if not isinstance(p, dict) or not isinstance(p.get("Name"), str):
+            continue
+        name = profiles.clean(p["Name"])
+        key = profiles.name_key(name)
+        if not profiles.usable(name) or key in keys:
+            continue
+        keys.add(key)
+        names.append(name)
+        s = p.get("Setups")
+        setups[name] = s if isinstance(s, list) else []
+    return names, setups
+
+
+def clean_name(name: str) -> str:
+    from . import profiles
+    return profiles.clean(name)
+
+
+def parse_setups(setups) -> tuple[list[tuple["Entry", dict]], dict, dict]:
+    # One profile's "Setups": ([(entry, its object)], {setup: {display: desktop shown}}, {setup: (work areas,
+    # shift)}); a bad window raises ValueError (the file is damaged)
+    pairs, showing, works = [], {}, {}
+    for setup, s in read_setups({"Setups": setups}):
+        pairs += [(Entry.from_json(e, setup), e) for e in s.get("Windows") or []]
+        shown = {str(k): int(v) for k, v in (s.get("Showing") or {}).items() if is_int(v)}
+        if shown:
+            showing[setup] = shown
+        work = s.get("Work")
+        if isinstance(work, dict):
+            rects = {str(k): tuple(v) for k, v in work.items()
+                     if isinstance(v, list) and len(v) == 4 and all(is_int(n) for n in v)}
+            shift = s.get("Shift")
+            shift = tuple(shift) if isinstance(shift, list) and len(shift) == 2 and all(
+                is_int(n) for n in shift) else (0, 0)
+            if rects:
+                works[setup] = (rects, shift)
+    return pairs, showing, works
 
 class Entry:
     # One saved window. Identity semantics: two entries with equal data are still different windows.
@@ -192,9 +299,15 @@ class WindowLayout:
         # Allow Resize (tray Edit): the apps (resize_key) whose windows get their saved size back too, in
         # every display setup ("Resize"; every other window keeps its own size)
         self._resize: frozenset[tuple] = frozenset()
+        self._profile = ""  # the profile in use ("": the default one, the file's own "Setups")
+        self._profiles: list[str] = []  # every other profile's name, in the file's order
+        self._stash: dict[str, list] = {}  # name ("": the default) -> its "Setups" as read, for each one not in use
         self._setup: tuple = ()  # the display setup attached now (use_setup)
         self._names: dict[str, str] = {}  # device -> display name, in that setup
         self._bound: dict[int, Entry] = {}  # live window -> its entry (of the setup in use)
+        # id(entry) -> (entry, window, pid) of the windows Save saved (still open: each goes back to its own place on
+        # Load, however it was dragged; the entry is held so its id can't be another's)
+        self._saved_by: dict[int, tuple] = {}
         self._load_file()
 
     def relocate(self, directory: str) -> None:
@@ -209,7 +322,7 @@ class WindowLayout:
         # that folder's data; when ours were copied there, they are the same and nothing changes).
         # Otherwise the saved desktops still known are written there (the old folder could not be
         # read), and so is a Save or Clear not written yet, unless the user chose that folder's own
-        # data (`theirs_chosen`). layout.json is otherwise only written by Save and Clear.
+        # data (`theirs_chosen`). layout.json is otherwise only written by Save, Edit, Clear and the profile submenu.
         self._unread = False  # (another folder: what memory holds is this run's own)
         if getattr(self, "_dirty", False) and not theirs_chosen:
             self._dirty = not self._write()  # (an unwritten Clear must not come back from the copy)
@@ -218,10 +331,10 @@ class WindowLayout:
         if not os.path.exists(self._file):
             if theirs_chosen:
                 # that folder's data has no saved desktops: none (the old save is not carried over)
-                self._entries, self._showing, self._works, self._resize = [], {}, {}, frozenset()
+                self._forget_all()
                 self._bound.clear()
                 self._loaded({}, [])
-            elif self._entries or self._showing or self._resize:
+            elif self._entries or self._showing or self._resize or self._profiles:
                 self._dirty = not self._write()  # (a failed write is made again by flush)
             return
         mine = json.dumps(self._data(), sort_keys=True)
@@ -234,8 +347,13 @@ class WindowLayout:
             self._load_file()
             if self._unread and theirs_chosen:
                 # its own save, not readable yet: not ours either (read later, by retry_read)
-                self._entries, self._showing, self._works, self._resize = [], {}, {}, frozenset()
+                self._forget_all()
                 self._loaded({}, [])
+
+    def _forget_all(self) -> None:
+        # nothing saved: no windows, shown desktops, work areas, Allow Resize ticks nor profiles
+        self._entries, self._showing, self._works, self._resize = [], {}, {}, frozenset()
+        self._profile, self._profiles, self._stash = "", [], {}
 
     def _load_file(self) -> None:
         # Reads the file. One that can't be read now (held, or its folder offline: then it looks
@@ -251,21 +369,16 @@ class WindowLayout:
                 self._held_since, self._held = None, False  # (not "in use": not there)
                 return
             data = paths.read_json(self._file)
-            pairs, showing, works = [], {}, {}
-            for setup, s in read_setups(data):
-                pairs += [(Entry.from_json(e, setup), e) for e in s.get("Windows") or []]
-                shown = {str(k): int(v) for k, v in (s.get("Showing") or {}).items() if is_int(v)}
-                if shown:
-                    showing[setup] = shown
-                work = s.get("Work")
-                if isinstance(work, dict):
-                    rects = {str(k): tuple(v) for k, v in work.items()
-                             if isinstance(v, list) and len(v) == 4 and all(is_int(n) for n in v)}
-                    shift = s.get("Shift")
-                    shift = tuple(shift) if isinstance(shift, list) and len(shift) == 2 and all(
-                        is_int(n) for n in shift) else (0, 0)
-                    if rects:
-                        works[setup] = (rects, shift)
+            names, stash = read_profiles(data)  # (places.json has none)
+            chosen = data.get("Profile")
+            chosen = clean_name(chosen) if names and isinstance(chosen, str) else ""
+            if chosen in stash:  # (a profile in use: the default one's save is kept as read)
+                own, stash[""] = stash.pop(chosen), data.get("Setups") if isinstance(data.get("Setups"), list) else []
+            else:
+                own, chosen = data.get("Setups"), ""
+            pairs, showing, works = parse_setups(own)
+            for other in stash.values():
+                parse_setups(other)  # (a bad window in any profile: the file is damaged, as one in the default's)
             resize = set()
             listed = data.get("Resize")
             for r in listed if isinstance(listed, list) else ():
@@ -274,6 +387,7 @@ class WindowLayout:
                     resize.add(resize_key(r["Exe"], th if isinstance(th, str) else ""))
             self._entries, self._showing, self._works = [e for e, _ in pairs], showing, works
             self._resize = frozenset(resize)
+            self._profile, self._profiles, self._stash = chosen, names, stash
             if self._cleared:
                 self._drop_cleared()  # (a Clear not written yet: what it emptied stays empty)
             self._unread = False
@@ -294,7 +408,7 @@ class WindowLayout:
                 self._held = now - self._held_since < paths.HELD_REFUSED_S
         except Exception:  # noqa: BLE001 - damaged: nothing saved
             self._unread = False
-            self._entries, self._showing, self._works, self._resize = [], {}, {}, frozenset()
+            self._forget_all()
             self._loaded({}, [])
 
     def _loaded(self, data: dict, pairs: list[tuple[Entry, dict]]) -> None:
@@ -320,6 +434,10 @@ class WindowLayout:
 
     def bound_entry(self, h: int) -> Entry | None:
         return self._bound.get(h)
+
+    def bound_entries(self) -> list[Entry]:
+        # the entries open windows took (Load: the others' programs may start)
+        return list(self._bound.values())
 
     def unbind(self, h: int) -> None:
         # The window is gone (closed, or hidden by its own app): its entry stays saved,
@@ -350,8 +468,9 @@ class WindowLayout:
     # ---- matching
 
     def _app_key(self, exe: str, cls: str, title_hash_: str) -> tuple:
-        # What windows are counted by: program and class (Store apps, SHARED_HOSTS: their title too).
-        exe = exe.lower()
+        # What windows are counted by: program and class (exe_key, class_key: the same across app updates and runs;
+        # Store apps, SHARED_HOSTS: their title too).
+        exe, cls = exe_key(exe), class_key(cls)
         return (exe, cls, title_hash_) if os.path.basename(exe) in SHARED_HOSTS else (exe, cls)
 
     def app_key_of(self, h: int) -> tuple:
@@ -365,6 +484,9 @@ class WindowLayout:
         # free place recorded first (Order), the second the next, and so on. A window with no place
         # left (more windows than places) is not matched: it stays where Windows opened it. Store apps
         # (SHARED_HOSTS: one program for all of them) are counted per title (the app's name).
+        # First the very windows Save saved, still open (same handle and process): each its own place. A window closed and
+        # opened again since is the newest, and by count alone it swapped places with the others (windows already on their
+        # right display and desktop popped elsewhere on Load)
         w = self._win
         number_new(reversed(windows), w)  # (first seen together: the one lowest in z-order is the oldest)
         bound = {id(e) for e in self._bound.values()}
@@ -382,9 +504,23 @@ class WindowLayout:
             if key in free:
                 new.setdefault(key, []).append(h)
         result = []
+        saved_by = self._saved_by
         for key, hs in new.items():
             hs.sort(key=lambda h: order_of(h, w))
-            for h, e in zip(hs, free[key]):
+            places = free[key]
+            if saved_by:
+                # the very window Save saved in a place (same handle and process): that place
+                mine = {(v[1], v[2]): e for e in places for v in (saved_by.get(id(e)),) if v and v[0] is e}
+                for h in hs:
+                    e = mine.pop((h, w.get_pid(h)), None) if mine else None
+                    if e is not None:
+                        self._bound[h] = e
+                        result.append((h, e))
+                if result:
+                    taken = {id(e) for _, e in result}
+                    hs = [h for h in hs if h not in self._bound]
+                    places = [e for e in places if id(e) not in taken]
+            for h, e in zip(hs, places):
                 self._bound[h] = e
                 result.append((h, e))
         return result
@@ -405,8 +541,9 @@ class WindowLayout:
         r = wp.rcNormalPosition
         title = w.get_title(p.window)
         exe = self._exe_of(p.window)
-        # (a Store app's window: its app id, so Edit can name the app; read on Save only)
-        app = w.window_app_id(p.window) if os.path.basename(exe).lower() in SHARED_HOSTS else ""
+        # (a packaged app's window (Store apps, packaged programs): its app id, so Edit can name a Store app and Load
+        # can start it (a packaged program can't start by its file); read on Save only)
+        app = w.window_app_id(p.window)
         return Entry(Exe=exe, Class=w.get_class(p.window),
                      TitleHash=title_hash(title), Display=p.display, Setup=self._setup,
                      Desktop=p.desktop, WorkLeft=work[0], WorkTop=work[1], ShowCmd=wp.showCmd,
@@ -426,18 +563,8 @@ class WindowLayout:
         if problem:
             return problem
         setup = self._setup
-        entries = [e for e in self._entries if e.Setup != setup]
-        bound: dict[int, Entry] = {}
-
-        count = 0
-        for p in windows:
-            e = self._entry_for(p)
-            if e is None:
-                continue
-            entries.append(e)
-            bound[p.window] = e
-            count += 1
-
+        mine, bound = self._entries_for(windows)
+        entries = [e for e in self._entries if e.Setup != setup] + mine
         new_showing = {k: v for k, v in self._showing.items() if k != setup}
         if showing:
             new_showing[setup] = dict(showing)
@@ -447,14 +574,193 @@ class WindowLayout:
         if not write_json(self._file, self._data(entries, new_showing, new_works)):
             return -1  # not written: the last real save stays what Load uses
         self._entries, self._bound, self._showing, self._works = entries, bound, new_showing, new_works
+        self._saved_by = {id(e): (e, h, self._win.get_pid(h)) for h, e in bound.items()}
         self._cleared.clear()  # (an owed Clear is in this write too)
         self._dirty = False
-        return count
+        return len(mine)
 
-    def saved(self, setup: tuple | None = None) -> tuple[list[Entry], dict[str, int]]:
-        # A display setup's saved windows and shown desktops (tray "Edit"; None: the one in use)
+    def _entries_for(self, windows: list[Place]) -> tuple[list[Entry], dict[int, Entry]]:
+        # Entries for where the given windows are now (the setup in use), and window -> its entry
+        entries, bound = [], {}
+        for p in windows:
+            e = self._entry_for(p)
+            if e is not None:
+                entries.append(e)
+                bound[p.window] = e
+        return entries, bound
+
+    # ---- profiles (the tray menu's profile submenu)
+
+    @property
+    def profile(self) -> str:
+        # the profile in use ("": the default one)
+        return self._profile
+
+    def profile_names(self) -> list[str]:
+        # every profile but the default one, in the order made
+        return list(self._profiles)
+
+    def _own_setups(self) -> list:
+        # the profile in use's "Setups", as written
+        return self._data()["Setups"] if not self._profile else \
+            next(p["Setups"] for p in self._data()["Profiles"] if p["Name"] == self._profile)
+
+    def use_profile(self, name: str) -> int:
+        # A profile clicked: `name` ("": the default one) becomes the profile in use (its save is what Load, Edit and
+        # Save use), written to layout.json at once; memory changes only once written. 0, -1 not written, NO_PROFILE,
+        # read_problem's codes
+        problem = self.read_problem()
+        if problem:
+            return problem
+        if name == self._profile:
+            return 0
+        if name not in self._stash:
+            return NO_PROFILE
+        try:
+            pairs, showing, works = parse_setups(self._stash[name])
+        except ValueError:
+            return NOT_READABLE  # (checked when read: never expected)
+        stash = {k: v for k, v in self._stash.items() if k != name}
+        stash[self._profile] = self._own_setups()
+        entries = [e for e, _ in pairs]
+        if not write_json(self._file, self._data(entries, showing, works, profile=name, stash=stash)):
+            return -1
+        self._entries, self._showing, self._works = entries, showing, works
+        self._profile, self._stash = name, stash
+        self._bound.clear()  # (entries of another save: windows are matched afresh on Load)
+        self._cleared.clear()  # (an owed Clear is in this write too)
+        self._dirty = False
+        return 0
+
+    def create_profile(self, name: str, windows: list[Place], showing: dict[str, int], works: dict | None = None,
+                       shift: tuple = (0, 0)) -> int:
+        # Add Profile: a new profile named `name` holding where the given windows are now (as Save, for the
+        # displays attached now), the profile in use from now on; written at once, memory changed only once
+        # written. Returns the number of windows saved, -1 not written, BAD_NAME, TOO_MANY or read_problem's codes
+        problem = self.read_problem()
+        if problem:
+            return problem
+        from . import profiles
+        if profiles.name_problem(name, self._profiles):
+            return BAD_NAME
+        if len(self._profiles) >= MAX_PROFILES:
+            return TOO_MANY
+        name = profiles.clean(name)
+        setup = self._setup
+        entries, bound = self._entries_for(windows)
+        new_showing = {setup: dict(showing)} if showing else {}
+        new_works = {setup: ({k: tuple(v) for k, v in works.items()}, tuple(shift))} if works else {}
+        stash = dict(self._stash)
+        stash[self._profile] = self._own_setups()
+        names = self._profiles + [name]
+        if not write_json(self._file, self._data(entries, new_showing, new_works, profile=name, profiles=names,
+                                                 stash=stash)):
+            return -1
+        self._entries, self._bound, self._showing, self._works = entries, bound, new_showing, new_works
+        self._saved_by = {id(e): (e, h, self._win.get_pid(h)) for h, e in bound.items()}  # (as Save: Load keeps them)
+        self._profile, self._profiles, self._stash = name, names, stash
+        self._cleared.clear()  # (an owed Clear is in this write too)
+        self._dirty = False
+        return len(entries)
+
+    def delete_profile(self, name: str) -> int:
+        # A profile's delete glyph: the profile and its save go, written at once. The one in use: the default profile is
+        # used from then on (its save, nothing loaded). 0, -1 not written, NO_PROFILE, read_problem's codes
+        problem = self.read_problem()
+        if problem:
+            return problem
+        if not name or name not in self._profiles:
+            return NO_PROFILE
+        names = [n for n in self._profiles if n != name]
+        if name != self._profile:
+            stash = {k: v for k, v in self._stash.items() if k != name}
+            if not write_json(self._file, self._data(profiles=names, stash=stash)):
+                return -1
+            self._profiles, self._stash = names, stash
+        else:
+            try:
+                pairs, showing, works = parse_setups(self._stash.get("", []))
+            except ValueError:
+                return NOT_READABLE  # (checked when read: never expected)
+            stash = {k: v for k, v in self._stash.items() if k}
+            entries = [e for e, _ in pairs]
+            if not write_json(self._file, self._data(entries, showing, works, profile="", profiles=names,
+                                                     stash=stash)):
+                return -1
+            self._entries, self._showing, self._works = entries, showing, works
+            self._profile, self._profiles, self._stash = "", names, stash
+            self._bound.clear()
+        self._cleared.clear()  # (an owed Clear is in this write too)
+        self._dirty = False
+        return 0
+
+    def saved(self, setup: tuple | None = None, profile: str | None = None) -> tuple[list[Entry], dict[str, int]]:
+        # A display setup's saved windows and shown desktops (tray "Edit"; None: the one in use), of `profile`
+        # (None: the one in use)
         setup = self._setup if setup is None else setup
-        return [e for e in self._entries if e.Setup == setup], dict(self._showing.get(setup, {}))
+        entries, showing, _ = self._save_of(profile)
+        return [e for e in entries if e.Setup == setup], dict(showing.get(setup, {}))
+
+    def _save_of(self, profile: str | None) -> tuple[list[Entry], dict, dict]:
+        # (entries, showing, works) of a profile's save (None or the one in use: memory's). Another's is parsed
+        # from what is kept for it once and kept with it (`_parsed`: dropped when that changes), so Edit's entries
+        # stay the same objects from one write to the next
+        if profile is None or profile == self._profile:
+            return self._entries, self._showing, self._works
+        raw = self._stash.get(profile)
+        if raw is None:
+            return [], {}, {}
+        got = getattr(self, "_parsed", {}).get(profile)
+        if got is None or got[0] is not raw:
+            try:
+                pairs, showing, works = parse_setups(raw)
+            except ValueError:
+                pairs, showing, works = [], {}, {}  # (checked when read: never expected)
+            got = (raw, [e for e, _ in pairs], showing, works)
+            self._parsed = {**getattr(self, "_parsed", {}), profile: got}
+        return got[1], got[2], got[3]
+
+    def profile_setups(self, profile: str | None = None) -> list[tuple]:
+        # every display setup a profile's save holds (None: the one in use; setups())
+        entries, showing, _ = self._save_of(profile)
+        out = list(dict.fromkeys(e.Setup for e in entries))
+        return out + [k for k in showing if k not in out]
+
+    def _write_other(self, profile: str, entries: list[Entry], showing: dict, works: dict) -> bool:
+        # another profile's save, changed in Edit, written; kept (and its parse) only once written
+        raw = self._setups_json(entries, showing, works)
+        stash = dict(self._stash)
+        stash[profile] = raw
+        if not write_json(self._file, self._data(stash=stash)):
+            return False
+        self._stash = stash
+        self._parsed = {**getattr(self, "_parsed", {}), profile: (raw, entries, showing, works)}
+        self._cleared.clear()  # (an owed Clear is in this write too)
+        self._dirty = False
+        return True
+
+    def delete_layout(self, setup: tuple, profile: str | None = None) -> int:
+        # Edit's pulldown, a layout's bin: that display setup's save (windows, shown desktops, work areas) deleted
+        # from a profile's save (None: the one in use), written at once; memory changes only once written. 0, -1
+        # not written, NO_PROFILE, read_problem's codes
+        problem = self.read_problem()
+        if problem:
+            return problem
+        if profile is not None and profile != self._profile and profile not in self._stash:
+            return NO_PROFILE
+        entries, showing, works = self._save_of(profile)
+        kept = [e for e in entries if e.Setup != setup]
+        new_showing = {k: v for k, v in showing.items() if k != setup}
+        new_works = {k: v for k, v in works.items() if k != setup}
+        if profile is None or profile == self._profile:
+            if not write_json(self._file, self._data(kept, new_showing, new_works)):
+                return -1
+            self._entries, self._showing, self._works = kept, new_showing, new_works
+            self._bound = {h: e for h, e in self._bound.items() if e.Setup != setup}
+            self._cleared.clear()
+            self._dirty = False
+            return 0
+        return 0 if self._write_other(profile, kept, new_showing, new_works) else -1
 
     @property
     def current_setup(self) -> tuple:
@@ -467,9 +773,10 @@ class WindowLayout:
         out += [k for k in self._showing if k not in out]
         return out
 
-    def work_of(self, setup: tuple):
-        # ({display name: work area when saved}, main work-area top-left then), or None (saved before 1.2.1)
-        return self._works.get(setup)
+    def work_of(self, setup: tuple, profile: str | None = None):
+        # ({display name: work area when saved}, main work-area top-left then), or None (saved before 1.2.1); of
+        # `profile` (None: the one in use)
+        return self._save_of(profile)[2].get(setup)
 
     def resizes(self, e: Entry) -> bool:
         # Allow Resize: the entry's app gets its saved size back when its window is put there (apply)
@@ -494,17 +801,21 @@ class WindowLayout:
         self._dirty = False
         return 0
 
-    def write_edit(self, fields: dict, showing: dict[str, int], removed=(), setup: tuple | None = None) -> int:
+    def write_edit(self, fields: dict, showing: dict[str, int], removed=(), setup: tuple | None = None,
+                   profile: str | None = None) -> int:
         # Tray "Edit": `fields` = {entry of the setup in use: {field: new value}}, the setup's shown
         # desktops and `removed` (entries deleted from the save); written to layout.json, other setups
         # kept. Only once written are the entries changed, in place (windows bound to them stay bound),
         # and the removed ones dropped (their windows unbound). 0 = written; -1 not written;
         # read_problem's codes; CHANGED when an entry is no longer in the save (read again meanwhile).
-        # `setup`: the display setup edited (None: the one in use)
+        # `setup`: the display setup edited (None: the one in use); `profile`: whose save (None: the one in use;
+        # another's: Edit's pulldown lists every profile's layouts)
         problem = self.read_problem()
         if problem:
             return problem
         setup = self._setup if setup is None else setup
+        if profile is not None and profile != self._profile:
+            return self._edit_other(profile, fields, showing, removed, setup)
         mine = {e for e in self._entries if e.Setup == setup}
         removed = set(removed)
         if any(e not in mine for e in fields) or any(e not in mine for e in removed):
@@ -538,16 +849,58 @@ class WindowLayout:
         self._dirty = False
         return 0
 
+    def _edit_other(self, profile: str, fields: dict, showing: dict[str, int], removed, setup: tuple) -> int:
+        # write_edit for a profile not in use: its parsed save edited the same way (entries changed in place once
+        # written)
+        if profile not in self._stash:
+            return NO_PROFILE
+        entries, old_showing, works = self._save_of(profile)
+        mine = {e for e in entries if e.Setup == setup}
+        removed = set(removed)
+        if any(e not in mine for e in fields) or any(e not in mine for e in removed):
+            return CHANGED
+        changed = []
+        for e in entries:
+            if e in removed:
+                continue
+            f = fields.get(e)
+            if f:
+                c = Entry(Setup=e.Setup, **{k: getattr(e, k) for k in _FIELDS})
+                for k, v in f.items():
+                    if k in _FIELDS:
+                        setattr(c, k, v)
+                e = c
+            changed.append(e)
+        new_showing = {k: v for k, v in old_showing.items() if k != setup}
+        if showing:
+            new_showing[setup] = dict(showing)
+        raw = self._setups_json(changed, new_showing, works)
+        stash = dict(self._stash)
+        stash[profile] = raw
+        if not write_json(self._file, self._data(stash=stash)):
+            return -1
+        for e, f in fields.items():
+            for k, v in f.items():
+                if k in _FIELDS:
+                    setattr(e, k, v)
+        kept = [e for e in entries if e not in removed]
+        self._stash = stash
+        self._parsed = {**getattr(self, "_parsed", {}), profile: (raw, kept, new_showing, works)}
+        self._cleared.clear()
+        self._dirty = False
+        return 0
+
     def clear(self, every_setup: bool = False) -> None:
         # Tray "Clear Desktops": forgets the saved windows and shown desktops of the display setup in use
-        # only (the displays attached now); every other setup's save is kept. `every_setup` (Clear All):
-        # every setup's (the file is replaced, read or not). A file not read yet (held,
+        # only (the displays attached now), in the profile in use; every other save is kept. `every_setup`
+        # (Clear All): every setup's of every profile, the profiles too (the file is replaced, read or not). A
+        # file not read yet (held,
         # offline) is never written over (it holds the other setups' saves): it is read first, and what
         # this Clear emptied is dropped from what it holds. Not written now: a later sync writes it
         # (flush): the cleared save must not come back.
         if every_setup:
-            # (Allow Resize too: nothing of the saves is left)
-            self._entries, self._showing, self._works, self._resize = [], {}, {}, frozenset()
+            # (Allow Resize and the profiles too: nothing of the saves is left)
+            self._forget_all()
             self._cleared.clear()
             self._unread = False  # (everything goes: whatever the file holds is replaced)
         else:
@@ -606,18 +959,35 @@ class WindowLayout:
         self._cleared.clear()  # (written: a later read is the truth again)
         return True
 
-    def _data(self, entries: list[Entry] | None = None, showing: dict | None = None, works: dict | None = None,
-              resize: frozenset | None = None) -> dict:
-        # layout.json: {"Setups": [{"Displays": [...], "Windows": [...], "Showing": {...}, "Work": {...},
-        # "Shift": [x, y]}], "Resize": [{"Exe"[, "TitleHash"]}]}
-        setups = group_setups(self._entries if entries is None else entries, Entry.to_json)
-        for key, shown in (self._showing if showing is None else showing).items():
+    @staticmethod
+    def _setups_json(entries: list[Entry], showing: dict, works: dict) -> list:
+        # one save's "Setups" (the profile in use's, or another's edited in Edit)
+        setups = group_setups(entries, Entry.to_json)
+        for key, shown in showing.items():
             setups.setdefault(key, {"Displays": list(key), "Windows": []})["Showing"] = shown
-        for key, (rects, shift) in (self._works if works is None else works).items():
+        for key, (rects, shift) in works.items():
             if key in setups:  # (a setup whose save is gone takes its work areas with it)
                 setups[key]["Work"] = {k: list(v) for k, v in rects.items()}
                 setups[key]["Shift"] = list(shift)
-        data = {"Setups": list(setups.values())}
+        return list(setups.values())
+
+    def _data(self, entries: list[Entry] | None = None, showing: dict | None = None, works: dict | None = None,
+              resize: frozenset | None = None, profile: str | None = None, profiles: list | None = None,
+              stash: dict | None = None) -> dict:
+        # layout.json: {"Setups": [{"Displays": [...], "Windows": [...], "Showing": {...}, "Work": {...},
+        # "Shift": [x, y]}], "Profiles": [{"Name", "Setups"}], "Profile", "Resize": [{"Exe"[, "TitleHash"]}]}.
+        # The save in memory goes to `profile` (the one in use); the others' as kept in `stash`
+        mine = self._setups_json(self._entries if entries is None else entries,
+                                 self._showing if showing is None else showing,
+                                 self._works if works is None else works)
+        profile = self._profile if profile is None else profile
+        names = self._profiles if profiles is None else profiles
+        stash = self._stash if stash is None else stash
+        data = {"Setups": stash.get("", []) if profile else mine}
+        if names:  # (no profile made: the file as before)
+            data["Profiles"] = [{"Name": n, "Setups": mine if n == profile else stash.get(n, [])} for n in names]
+        if profile:
+            data["Profile"] = profile
         resize = self._resize if resize is None else resize
         if resize:  # (none ticked: the file as before)
             data["Resize"] = [{"Exe": exe, "TitleHash": th} if th else {"Exe": exe} for exe, th in sorted(resize)]

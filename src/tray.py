@@ -7,6 +7,7 @@ from __future__ import annotations
 import ctypes
 import importlib
 import os
+import re
 import sys
 import threading
 from ctypes import Structure, byref, c_byte, c_wchar, sizeof
@@ -18,7 +19,7 @@ from . import console, crypto, datafolder, gpu, paths, settings, shortcut, start
 from . import strings as L
 from .app import QUIT_EVENT_NAME, SetEvent
 from .desktop_manager import DesktopManager
-from .layout import LOCKED, NOT_READABLE, NOT_READ_YET
+from .layout import BAD_NAME, LOCKED, MAX_PROFILES, NO_PROFILE, NOT_READABLE, NOT_READ_YET, TOO_MANY
 from .paths import is_test_mode
 from . import tray_menu as TM
 from .slide import SlideAnimator
@@ -28,7 +29,8 @@ from .testing import window_api
 # opened): `_ui(name)` imports, `_loaded(name)` never does (None: never opened, so nothing to close)
 _UI = {"Overview": "overview", "SettingsWindow": "settings_window", "RestoreWindow": "restore_window",
        "RecoveryWindow": "restore_window", "KeyWindow": "restore_window", "LayoutEditor": "layout_editor",
-       "ask_clear": "restore_window"}
+       "ask_clear": "restore_window", "ask_load": "restore_window", "NameWindow": "profile_window",
+       "ask_name": "profile_window"}
 
 
 def _ui(name: str):
@@ -221,7 +223,11 @@ SYNC_INTERVAL_MS = 1000
 SETTLE_SYNC_MS = 250  # while windows put back at start are settling (Auto-Restore Applications's delay, 0.5 s up): this often
 
 ID_OVERVIEW, ID_LOAD, ID_SAVE, ID_CLEAR, ID_SETTINGS, ID_EXIT, ID_CONSOLE, \
-    ID_PREV, ID_NEXT, ID_EDIT = range(1, 11)
+    ID_PREV, ID_NEXT, ID_EDIT, ID_PROFILE, ID_ADD_PROFILE = range(1, 13)
+ID_PROFILE_ROW = 100  # the Profile submenu's rows: ID_PROFILE_ROW + i (TrayApp.profile_rows()[i])
+# (why a profile action wasn't done, by the code it got)
+_PROFILE_WHY = {NOT_READ_YET: "prof.busy", NOT_READABLE: "prof.unreadable", LOCKED: "prof.locked",
+                NO_PROFILE: "prof.gone"}
 
 # ---------------------------------------------------------------- tray icon API
 
@@ -265,8 +271,9 @@ def create_app_icon() -> int:
 
 
 class TrayApp(G.Window):
-    def __init__(self, recovery: bool = False):
-        # `recovery` (`--recovery`, `run recovery`): Recovery first, before anything is hidden.
+    def __init__(self, recovery: bool = False, at_signin: bool = False):
+        # `recovery` (`--recovery`, `run recovery`): Recovery first, before anything is hidden. `at_signin`
+        # (`--startup`: the Startup shortcut, Windows' start at sign-in): the only start that restores
         super().__init__()
         self.exiting = False   # set first thing when the app ends: no more syncs, switches or commands
         self._options_owed = False  # a folder move's options wait until its settings can be read
@@ -299,7 +306,13 @@ class TrayApp(G.Window):
             console.log(f"Start menu entry {done}.")
         self.mgr = DesktopManager(win=window_api())
         self.mgr.log = console.log
-        self.mgr.restore_apps = settings.auto_restore()  # (Auto-Restore Applications, in effect)
+        # Auto-Restore Applications On Startup (in effect) acts only at the start Windows makes at sign-in (user's
+        # rule): windows back to their desktops, apps started again; any other start leaves every window where it is
+        restore = at_signin and settings.auto_restore()
+        self.mgr.restore_at_start = self.mgr.restore_apps = restore
+        console.log("Start at sign-in: " + ("restoring the last session." if restore else
+                                            "Auto-Restore Applications On Startup is off: nothing restored.")
+                    if at_signin else "Started (not at sign-in): windows stay where they are.")
         self._settle_times()  # (its put-back delay: before the first sync)
         self._follow_auto_restore()  # (Windows' "restart apps" option follows it)
         self._machine_code()  # (Machine-code Scan: before the first sync)
@@ -719,13 +732,32 @@ class TrayApp(G.Window):
     # ------------------------------------------------------------ menu
 
     @staticmethod
-    def menu_items() -> list[TM.Item | None]:
-        # The tray menu, top to bottom (None = separator).
+    def profile_rows(names) -> list[str]:
+        # The Profile submenu's profiles: "" (the default one) on top, then the others A-Z (letter case aside,
+        # numbers by value: "Desk 2" before "Desk 10")
+        def order(name: str):
+            return [int(p) if i % 2 else p for i, p in enumerate(re.split(r"(\d+)", name.casefold()))], name
+        return [""] + sorted(names, key=order)
+
+    @staticmethod
+    def menu_items(profile: str = "", names=()) -> list[TM.Item | None]:
+        # The tray menu, top to bottom (None = separator). Between two lines above Load: the profile in use
+        # (`profile`; "" = the default one, shown as "Default"), opening its submenu on the left (user's rule):
+        # Default on top; a line and the other profiles (`names`) A-Z, when there are any, each with a delete
+        # glyph; the one in use ticked; a line and Add Profile (greyed with MAX_PROFILES made)
         keys = L.t("menu.keys")
+        rows = TrayApp.profile_rows(names)
+        sub = [TM.Item(ID_PROFILE_ROW + i, name or L.t("menu.profileDefault"), check=name == profile, trash=bool(name))
+               for i, name in enumerate(rows)]
+        if len(rows) > 1:
+            sub.insert(1, None)
+        sub += [None, TM.Item(ID_ADD_PROFILE, L.t("menu.addProfile"), check=False, grey=len(names) >= MAX_PROFILES)]
         return [
             TM.Item(ID_OVERVIEW, L.t("menu.overview"), keys, "up"),
             TM.Item(ID_PREV, L.t("menu.prev"), keys, "left"),
             TM.Item(ID_NEXT, L.t("menu.next"), keys, "right"),
+            None,
+            TM.Item(ID_PROFILE, profile or L.t("menu.profileDefault"), sub=sub),
             None,
             TM.Item(ID_LOAD, L.t("menu.load")),
             TM.Item(ID_EDIT, L.t("menu.edit")),
@@ -736,38 +768,135 @@ class TrayApp(G.Window):
             TM.Item(ID_EXIT, L.t("menu.exit")),
         ]
 
+    def _profiles_shown(self) -> tuple[str, list[str]]:
+        # (the profile in use, the other profiles' names) as the manager has them; ("", []) without one
+        mgr = getattr(self, "mgr", None)
+        profile, names = getattr(mgr, "profile", ""), getattr(mgr, "profile_names", None)
+        names = names() if callable(names) else []
+        return (profile if isinstance(profile, str) else ""), (names if isinstance(names, list) else [])
+
     def show_menu(self) -> None:
-        items = TrayApp.menu_items()
+        profile, names = TrayApp._profiles_shown(self)
+        items = TrayApp.menu_items(profile, names)
+        rows = TrayApp.profile_rows(names)
         pos = N.cursor_pos() or (0, 0)
-        # Items are owner-drawn (tray_menu.py): WM_MEASUREITEM/WM_DRAWITEM go to self.on_message
-        self._menu_painter = TM.MenuPainter(self.hwnd, [it for it in items if it], TM.dpi_at(pos))
-        menu = G.CreatePopupMenu()
+        # Items are owner-drawn (tray_menu.py): WM_MEASUREITEM/WM_DRAWITEM go to self.on_message. Right to left
+        # (TPM_LAYOUTRTL) so that the profile submenu opens on the left (drawn left to right all the same)
+        self._menu_painter = painter = TM.MenuPainter(self.hwnd, TM.all_items(items), TM.dpi_at(pos))
+        menu = trash = 0
         try:
-            for it in items:
-                if it is None:
-                    G.AppendMenuW(menu, TM.MF_OWNERDRAW | TM.MF_SEPARATOR, TM.SEPARATOR_ID, None)
-                else:
-                    G.AppendMenuW(menu, TM.MF_OWNERDRAW, it.id, None)
+            menu = TM.build_menu(items)
             G.SetForegroundWindow(self.hwnd)  # so the menu closes when clicking elsewhere
-            cmd = G.TrackPopupMenu(menu, G.TPM_RETURNCMD | G.TPM_RIGHTBUTTON | G.TPM_NONOTIFY,
+            cmd = G.TrackPopupMenu(menu, G.TPM_RETURNCMD | G.TPM_RIGHTBUTTON | G.TPM_NONOTIFY | TM.TPM_LAYOUTRTL,
                                    pos[0], pos[1], 0, self.hwnd, None)
+            trash = cmd >= ID_PROFILE_ROW and painter.trash_at(cmd, N.cursor_pos())  # (the click: where it was)
             G.PostMessageW(self.hwnd, G.WM_NULL, 0, 0)
         finally:
-            G.DestroyMenu(menu)
-            self._menu_painter.close()
+            if menu:
+                G.DestroyMenu(menu)
+            painter.close()
             self._menu_painter = None
-        if cmd:
+        if cmd >= ID_PROFILE_ROW:
+            if cmd - ID_PROFILE_ROW < len(rows):
+                self.profile_clicked(rows[cmd - ID_PROFILE_ROW], trash)
+        elif cmd:
             self.run_command(cmd)
 
-    def _confirm(self, key: str) -> bool:
+    def _ask(self, text: str) -> bool:
         # Yes/No question; "No" is the default.
-        answer = G.message_box(L.t(key), G.MB_YESNO | G.MB_ICONQUESTION | G.MB_DEFBUTTON2)
+        answer = G.message_box(text, G.MB_YESNO | G.MB_ICONQUESTION | G.MB_DEFBUTTON2)
         return answer == G.IDYES and not self.exiting
+
+    def _confirm(self, key: str) -> bool:
+        return TrayApp._ask(self, L.t(key))
+
+    def _ask_load(self):
+        # Load's question (user's: with an "Auto-Restore Applications" checkbox, ticked as last answered: setting
+        # LoadApps, kept for the next Load and the profiles' loads): None = No (closed, or it can't open), else
+        # whether Load also starts the saved apps that aren't running
+        apps = _ui("ask_load")(bool(settings.get("LoadApps")))
+        if apps is None or self.exiting:
+            return None
+        if apps != settings.get("LoadApps"):
+            settings.set("LoadApps", apps)
+        return apps
+
+    # ------------------------------------------------------------ profiles (the submenu of the profile item)
+
+    def _profile_failed(self, what: str, code: int, name: str = "") -> None:
+        # A profile action not done: why, in a balloon (the key asked for when the saves need another one)
+        if code == TOO_MANY:
+            why = L.f("prof.tooMany", MAX_PROFILES)
+        elif code == BAD_NAME:
+            from .profiles import NAME_MAX, name_problem
+            why = L.f(name_problem(name, self.mgr.profile_names()) or "prof.nameChars", NAME_MAX)
+        else:
+            why = L.t(_PROFILE_WHY.get(code, "prof.failed"))
+        text = L.f(what, why)
+        console.log(text)
+        self.balloon(text, warning=True)
+        if code == LOCKED:
+            self.ask_key(datafolder.current())
+
+    def profile_clicked(self, name: str, trash: bool) -> None:
+        # A profile in the submenu: its delete glyph deletes it (asked first); else it is loaded at once (user's
+        # rule: no question; the one in use: nothing to do). `name` "": the default profile
+        if self.exiting:
+            return
+        if getattr(self, "_asking_unreadable", False):  # (Recovery waits for its answer: nothing written meanwhile)
+            self.balloon(L.t("msg.recoveryOpen"), warning=True)
+        elif trash and name:
+            self.delete_profile(name)
+        elif name != self.mgr.profile:
+            self.select_profile(name)
+
+    def select_profile(self, name: str) -> None:
+        shown = name or L.t("menu.profileDefault")
+        before = self.mgr.profile
+        result = self.mgr.select_profile(name, start_apps=bool(settings.get("LoadApps")))  # (as Load's checkbox)
+        if self.mgr.profile != before:
+            _close_open("LayoutEditor")  # (also when only its Load failed: it is in use; Edit showed the last one's)
+        if result < 0:
+            self._profile_failed("prof.notLoaded", result)
+        else:
+            console.log(f"Profile in use: {shown} ({result} windows loaded).")
+            if result == 0:
+                self.balloon(L.f("prof.nothing", shown))
+
+    def delete_profile(self, name: str) -> None:
+        in_use = name == self.mgr.profile
+        if not self._ask(L.f("prof.deleteConfirm", name) + (L.t("prof.deleteInUse") if in_use else "")):
+            return
+        result = self.mgr.delete_profile(name)
+        if result < 0:
+            self._profile_failed("prof.notDeleted", result)
+        else:
+            console.log(f"Profile deleted: {name}; in use: {self.mgr.profile or L.t('menu.profileDefault')}.")
+            editor = _loaded("LayoutEditor")
+            shown = editor.current() if editor is not None else None
+            if in_use or (shown is not None and shown._shown_profile() == name):
+                _close_open("LayoutEditor")  # (it showed the old save, or the profile now gone)
+
+    def add_profile(self) -> None:
+        # Add Profile: a name asked, then a new profile of where every window is now (in use from then on)
+        problem = self.mgr.profiles_problem()
+        if problem < 0:  # (the saves can't be read now: no name asked in vain)
+            self._profile_failed("prof.notCreated", problem)
+            return
+        name = _ui("ask_name")(0, self.mgr.profile_names())
+        if name is None or self.exiting:
+            return
+        result = self.mgr.create_profile(name)
+        if result < 0:
+            self._profile_failed("prof.notCreated", result, name)
+        else:
+            console.log(f"Profile created: {name} ({result} windows saved); in use.")
+            _close_open("LayoutEditor")
 
     def run_command(self, cmd: int) -> None:
         if self.exiting:
             return
-        if cmd in (ID_LOAD, ID_EDIT, ID_SAVE, ID_CLEAR) and getattr(self, "_asking_unreadable", False):
+        if cmd in (ID_LOAD, ID_EDIT, ID_SAVE, ID_CLEAR, ID_ADD_PROFILE) and getattr(self, "_asking_unreadable", False):
             # (Recovery waits for its answer: files it is about are never written meanwhile)
             self.balloon(L.t("msg.recoveryOpen"), warning=True)
             return
@@ -778,8 +907,9 @@ class TrayApp(G.Window):
         elif cmd == ID_NEXT:
             self.mgr.switch_relative(+1)
         elif cmd == ID_LOAD:
-            if self._confirm("msg.loadConfirm"):  # rearranges every window
-                result = self.mgr.load_desktops()
+            apps = self._ask_load()  # rearranges every window (and starts the saved apps: its checkbox)
+            if apps is not None:
+                result = self.mgr.load_desktops(start_apps=apps)
                 if result == NOT_READ_YET:  # layout.json there but held
                     console.log("Load not done: the saved desktops could not be read yet.")
                     self.balloon(L.t("msg.loadBusy"), warning=True)
@@ -794,7 +924,8 @@ class TrayApp(G.Window):
                     console.log("Load not done: the settings folder can't be reached.")
                     self.balloon(L.t("msg.loadFailed"), warning=True)
                 else:
-                    console.log("Loaded saved desktops.")
+                    console.log("Loaded saved desktops." if apps else
+                                "Loaded saved desktops (Auto-Restore Applications off: no apps started).")
         elif cmd == ID_EDIT:  # the saved desktops (layout.json), edited in an Overview-like window
             result = _ui("LayoutEditor").open(self.mgr)
             if result == NOT_READ_YET:
@@ -810,6 +941,8 @@ class TrayApp(G.Window):
             elif result < 0:
                 console.log("Edit not opened: the settings folder can't be reached.")
                 self.balloon(L.t("msg.editFailed"), warning=True)
+        elif cmd == ID_ADD_PROFILE:  # (the profile submenu's last item; its profiles: profile_clicked)
+            self.add_profile()
         elif cmd == ID_SAVE:
             if self._confirm("msg.saveConfirm"):  # replaces what was saved before
                 count = self.mgr.save_desktops()
@@ -836,7 +969,8 @@ class TrayApp(G.Window):
             if choice and not self.exiting:
                 self.mgr.clear_desktops(every_setup=choice == "all")
                 console.log("Cleared desktops: one desktop per monitor, saved layout deleted "
-                            + ("for every set of displays." if choice == "all" else "for the displays attached now."))
+                            + ("for every set of displays, every profile too." if choice == "all"
+                               else "for the displays attached now."))
         elif cmd == ID_SETTINGS:
             _ui("SettingsWindow").show(self._icon, on_recovery=lambda: self.open_recovery(forced=True, can_quit=False),
                                        on_folder=self.folder_changed,
@@ -1030,7 +1164,7 @@ class TrayApp(G.Window):
                      lambda: [N.UnregisterHotKey(self.hwnd, i) for i in HOTKEY_IDS],
                      # (only what was ever opened: a module never imported has nothing open)
                      lambda: (ov := _loaded("Overview")) is not None and ov.current() and ov.current().close(),
-                     lambda: _close_open("LayoutEditor"),
+                     lambda: _close_open("LayoutEditor"), lambda: _close_open("NameWindow"),
                      lambda: _close_open("SettingsWindow"), lambda: _close_open("RestoreWindow"),
                      lambda: _close_open("RecoveryWindow"), lambda: _close_open("KeyWindow"),
                      lambda: setattr(paths, "on_write_failed", None),

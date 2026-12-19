@@ -185,15 +185,40 @@ def pyw_opens() -> bool:
     return os.path.basename(exe).lower() in PYW_PROGRAMS and os.path.isfile(exe)
 
 
+SIGNIN_ARG = "--startup"  # (app.STARTUP_ARG: this start is Windows' at sign-in, the only one that restores)
+# A start with no arguments from a Startup shortcut written before SIGNIN_ARG existed (DisplayDesktop updated by dep, git
+# or a zip; refresh() rewrites the shortcut only during that start) counts as the sign-in start within this of the sign-in
+SIGNIN_WINDOW_S = 300
+
+
+def old_signin_start(logon_filetime: int, now_s: float) -> bool:
+    # This start (no arguments) is Windows' at sign-in through a Startup shortcut without SIGNIN_ARG: Start With Windows
+    # on, its shortcut of that older form, the session signed in at most SIGNIN_WINDOW_S ago (else the first sign-in
+    # after an update restored nothing, and its first record dropped the last session's places). Never raises
+    if not logon_filetime or not can_manage():
+        return False
+    since = now_s - (logon_filetime / 1e7 - 11644473600)
+    if not 0 <= since <= SIGNIN_WINDOW_S:
+        return False
+    try:
+        if not is_enabled():
+            return False
+        from . import shortcut
+        args = shortcut.read_link(path())["args"]
+    except (OSError, KeyError, TypeError):
+        return False
+    return SIGNIN_ARG not in str(args).split()
+
+
 def target() -> tuple[str, str]:
-    # (target, arguments) of the Startup shortcut: DisplayDesktop.pyw by full path with no
-    # arguments when .pyw files open with a Python here, else this Python's pythonw.exe by full path
-    # with the launch flags. Neither (a console python.exe would open a console window at every
-    # sign-in): OSError.
+    # (target, arguments) of the Startup shortcut: DisplayDesktop.pyw by full path with SIGNIN_ARG
+    # when .pyw files open with a Python here, else this Python's pythonw.exe by full path with the
+    # launch flags and SIGNIN_ARG. Neither (a console python.exe would open a console window at every
+    # sign-in): OSError. (A shortcut without the argument is outdated: refresh() rewrites it at launch)
     if pyw_opens():
-        return LAUNCHER, ""
+        return LAUNCHER, SIGNIN_ARG
     if windowless():
-        return pythonw_command(), launcher_args()
+        return pythonw_command(), f"{launcher_args()} {SIGNIN_ARG}"
     raise OSError("no Python opens .pyw files and this Python has no pythonw.exe")
 
 

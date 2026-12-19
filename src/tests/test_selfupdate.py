@@ -96,6 +96,8 @@ class WhyNot(Base):
             self.assertEqual(selfupdate.mode(self.app), (None, "its folder can't be written"))
 
     def test_this_repo_is_never_replaced_file_by_file(self):
+        if not os.path.isdir(os.path.join(selfupdate.app_folder(), ".git")):
+            self.skipTest("this copy is no git clone (a dep load or a release zip)")
         self.assertNotEqual(selfupdate.mode()[0], selfupdate.FILES, "a git clone: git or the manual download")
 
 
@@ -872,7 +874,7 @@ class Prepare(Base):
     def test_only_this_project_s_zip_for_that_version(self):
         body = make_zip()
         for latest in (update.Latest("1.0.9", "https://github.com/someone/else/releases/download/1.0.9/x.zip"),
-                       update.Latest("1.0.9", "https://github.com/beepboopassisted/DisplayDesktop/releases/latest")):
+                       update.Latest("1.0.9", f"https://github.com/{update.REPO}/releases/latest")):
             with self.assertRaises(OSError):
                 selfupdate.prepare(latest, self.app, fetch_zip=lambda url: body)
 

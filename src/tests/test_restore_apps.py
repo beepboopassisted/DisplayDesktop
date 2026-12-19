@@ -22,6 +22,9 @@ from fakes import FakeSnapshots, FakeWin, all_windows
 
 STORE = dict(exe=r"C:\Windows\System32\ApplicationFrameHost.exe", cls="ApplicationFrameWindow")
 CALC = "Calculator_8wekyb3d8bbwe!App"
+WPF_APP = "Example.WpfBrowser_abcdefghjkmnp!App"  # (made up: a packaged browser, one process for every window)
+WPF_CLASS = "HwndWrapper[WpfBrowser;;0a1b2c3d-5d2c-4b1a-9e0f-00000000000{}]"  # (a new GUID per window)
+APPWINDOW = 0x40000
 
 
 def placed(place, size):
@@ -764,6 +767,181 @@ class DisplayBack(Base):
         self.assertEqual(m._to_main_apps, set(), "recognized displays: windows go to their places")
 
 
+class DisplaysBackWithASave(Base):
+    # Restore Applications When Displays Return with a saved layout for the displays back: Load runs, and the last
+    # record's apps start too (code review: twice for an app in both; the relaunched apps' windows never placed)
+    CALC = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+    end, start, attach, opens, started = (DisplayBack.end, DisplayBack.start, DisplayBack.attach, DisplayBack.opens,
+                                          DisplayBack.started)
+
+    def setUp(self):
+        super().setUp()
+        self.popen = mock.patch("subprocess.Popen").start()
+        mock.patch.object(DM.paths, "is_test_mode", return_value=False).start()
+        self.addCleanup(mock.patch.stopall)
+        self.open("Alpha", self.alpha, 101, cmd=f'"{self.alpha}"')
+        calc = self.win.add("Calculator", 1, exe=STORE["exe"], cls=STORE["cls"], pid=201)  # (on display B)
+        self.win.app_ids[calc] = self.CALC
+        m = self.manager(restore_apps=False)
+        m.sync()
+        self.win.advance(STARTUP_GRACE_MS + 1)
+        m.sync()
+        self.assertEqual(m.save_desktops(), 2)  # (the saved layout: alpha and the calculator)
+        z = self.win.add("Zeta", 1, exe=self.beta, pid=102)  # (opened after Save: only in the last record)
+        self.win.command_lines[102] = f'"{self.beta}"'
+        self.zeta_rect = self.win.windows[z].rect
+        self.win.advance(3000)
+        m.sync()
+        self.end(m)
+        self.win.reboot()
+        self.second = self.win.screen_list.pop(1)
+        self.d1, self.d2 = self.win.screen_list[0].device, self.second.device
+
+    def test_an_app_both_saved_and_last_recorded_starts_once(self):
+        self.start(restore_apps=False)
+        self.attach()
+        self.assertEqual(getattr(self.win, "started_apps", []).count(self.CALC), 1)
+        self.assertEqual(self.started().count(f'"{self.alpha}"') + self.started().count([self.alpha]), 1,
+                         "alpha too: once")
+
+    def test_an_app_only_in_the_last_record_gets_its_window_back(self):
+        self.start(restore_apps=False)
+        self.attach(later_ms=STARTUP_GRACE_MS + 1000)  # (after the startup grace: only the displays-back one helps)
+        self.assertIn(f'"{self.beta}"', self.started(), "zeta (beta.exe) started: it isn't in the saved layout")
+        z = self.opens("Zeta", self.beta)  # (its window opens on display A)
+        self.assertEqual(self.m._locate(z)[0].device, self.d2, "its recorded display")
+        self.assertEqual(self.win.windows[z].rect[:2], self.zeta_rect[:2])
+
+class PackagedBrowserStartsOnce(Base):
+    # (user's report: a packaged browser whose one window was recorded came back as two; its windows have no title: app
+    # windows by their style) One window of it on display B in the last session; Windows starts with display A only
+    def setUp(self):
+        super().setUp()
+        mock.patch.object(DM.paths, "is_test_mode", return_value=False).start()
+        self.addCleanup(mock.patch.stopall)
+        self.exe = self.program("WpfBrowser.exe")
+        self.browser(1, pid=301)
+        m = self.manager()
+        m.sync()
+        self.win.advance(STARTUP_GRACE_MS + 1)
+        m.sync()
+        m.snapshot()
+        m.restore_all()
+        self.win.reboot()
+        self.second = self.win.screen_list.pop(1)  # (display B not attached yet at the sign-in)
+        self.logged = []
+
+    def browser(self, monitor=0, n=1, **kw):
+        h = self.win.add("", monitor, exe=self.exe, cls=WPF_CLASS.format(n), exstyle=APPWINDOW, **kw)
+        self.win.app_ids[h] = WPF_APP
+        return h
+
+    def start(self, on_return=True):
+        m = self.manager()
+        m.restore_on_return = on_return
+        m.log = self.logged.append
+        m.sync()
+        return m
+
+    def run_for(self, m, ms, step=1000):
+        for _ in range(ms // step):
+            self.win.advance(step)
+            m.sync()
+
+    def test_displays_back_before_the_startup_s_turn_start_it_once(self):
+        # (a monitor waking up a second after the sign-in: Restore Applications When Displays Return starts it; the
+        # startup's turn comes before its process runs)
+        m = self.start()
+        self.win.advance(1000)
+        self.win.screen_list.append(self.second)
+        m.sync()
+        self.win.advance(DM.SETUP_SETTLE_MS)
+        m.sync()
+        self.assertEqual(getattr(self.win, "started_apps", []), [WPF_APP], "the displays back: started")
+        self.run_for(m, DM.RELAUNCH_AFTER_MS)
+        self.assertEqual(self.win.started_apps, [WPF_APP], "the startup's turn: not started again")
+        self.assertIn("Auto-Restore Applications: nothing more to start (started already).", self.logged)
+        h = self.browser(0, n=2)  # (its window opens on display A, untitled)
+        self.run_for(m, 2000)
+        self.assertEqual(m._locate(h)[0].device, self.second.device, "back on display B")
+        self.run_for(m, 60_000, step=5000)
+        self.assertEqual(self.win.started_apps, [WPF_APP], "never a second window")
+        self.assertFalse(m._app_starts)
+
+    def test_its_own_window_taking_no_place_is_never_followed_by_one_of_ours(self):
+        # (it runs at the sign-in without its windows: a background or tray process of its package has its app id; then
+        # a window of it opens by itself, and takes no place: display B isn't attached)
+        self.browser(0, n=3, visible=False)
+        m = self.start(on_return=False)
+        self.run_for(m, DM.RELAUNCH_AFTER_MS)
+        self.assertIn("Auto-Restore Applications: Example.WpfBrowser already runs.", self.logged)
+        self.browser(0, n=4)
+        self.run_for(m, DM.APP_WAIT_MS + 10_000)
+        self.assertEqual(getattr(self.win, "started_apps", []), [], "its own window: none of ours")
+        self.assertIn("Auto-Restore Applications: Example.WpfBrowser opened a window itself: not started.", self.logged)
+        self.assertFalse(m._app_starts)
+
+    def test_without_its_window_it_still_gets_one_start_after_the_wait(self):
+        self.browser(0, n=3, visible=False)
+        m = self.start(on_return=False)
+        self.run_for(m, DM.RELAUNCH_AFTER_MS + DM.APP_WAIT_MS + 10_000)
+        self.assertEqual(self.win.started_apps, [WPF_APP], "no window came: one start of ours")
+
+
+class LoadAndStartupStarts(Base):
+    # (code review: a Load shortly before the sign-in start's relaunch started a packaged app twice; Load's started
+    # apps' windows were taken by the last session's places in the displays-back grace)
+    CALC = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+    end, start, attach, opens, started = (DisplayBack.end, DisplayBack.start, DisplayBack.attach, DisplayBack.opens,
+                                          DisplayBack.started)
+
+    def setUp(self):
+        super().setUp()
+        self.popen = mock.patch("subprocess.Popen").start()
+        mock.patch.object(DM.paths, "is_test_mode", return_value=False).start()
+        self.addCleanup(mock.patch.stopall)
+
+    def test_a_load_before_the_relaunch_starts_a_packaged_app_once(self):
+        calc = self.win.add("Calculator", 0, exe=STORE["exe"], cls=STORE["cls"], pid=201)
+        self.win.app_ids[calc] = self.CALC
+        m = self.manager(restore_apps=False)
+        m.sync()
+        self.win.advance(STARTUP_GRACE_MS + 1)
+        m.sync()
+        self.assertEqual(m.save_desktops(), 1)
+        self.end(m)
+        self.win.reboot()
+        m2 = self.manager(restore_apps=True)
+        m2.sync()
+        self.win.advance(1000)
+        m2.load_desktops()  # (Load before the relaunch)
+        self.win.advance(DM.RELAUNCH_AFTER_MS)
+        m2.sync()
+        self.assertEqual(getattr(self.win, "started_apps", []).count(self.CALC), 1)
+
+    def test_load_s_started_app_window_takes_the_saved_place_in_the_displays_back_grace(self):
+        a = self.open("Alpha", self.alpha, 101, cmd=f'"{self.alpha}"')
+        self.win.add("Beta", 1, exe=self.beta, pid=102)
+        self.win.command_lines[102] = f'"{self.beta}"'
+        m = self.manager(restore_apps=False)
+        m.sync()
+        self.win.advance(STARTUP_GRACE_MS + 1)
+        m.sync()
+        self.assertEqual(m.save_desktops(), 2)
+        saved_rect = self.win.windows[a].rect
+        self.win.windows[a].rect = (600, 400, 1400, 1000)  # (moved since: its last known place)
+        self.win.advance(3000)
+        m.sync()
+        self.end(m)
+        self.win.reboot()
+        self.second = self.win.screen_list.pop(1)
+        self.d1, self.d2 = self.win.screen_list[0].device, self.second.device
+        self.start(restore_apps=False)
+        self.attach(later_ms=STARTUP_GRACE_MS + 1000)  # (Load runs: it starts alpha and beta)
+        self.assertIn(f'"{self.alpha}"', self.started())
+        a2 = self.opens("Alpha", self.alpha)
+        self.assertEqual(self.win.windows[a2].rect[:2], saved_rect[:2], "the saved layout's place, Load's")
+
 class Setting(unittest.TestCase):
     # Windows' RestartApps value (Winlogon) follows Auto-Restore Applications; here a throw-away HKCU key
     KEY = r"Software\DisplayDesktop (unit test winlogon)"
@@ -829,9 +1007,9 @@ class Setting(unittest.TestCase):
             self.assertEqual((self.stored(), self.stored_settings["AutoRestore"]), (1, True))
             self.assertIs(SW.SettingsWindow._set_auto_restore(dlg, False), False)
         self.assertEqual((self.stored(), self.stored_settings["AutoRestore"]), (0, False))
-        self.assertEqual(told, [0, 1000, 0], "the manager's put-back time: off, on, off")
+        self.assertEqual(told, [1000, 1000, 1000], "the manager's put-back time: Layout Restore Delay's, on or off")
         logged = [c.args[0] for c in log.call_args_list]
-        self.assertIn("Auto-Restore Applications: off.", logged)
+        self.assertIn("Auto-Restore Applications On Startup: off.", logged)
         self.assertIn("Windows' restart apps option: on.", logged)
 
     def test_without_start_with_windows_it_is_not_in_effect(self):
@@ -840,7 +1018,7 @@ class Setting(unittest.TestCase):
         dlg = self.dialog(SW, told, startup_on=False)
         with mock.patch.object(SW.console, "log"):
             SW.SettingsWindow._set_auto_restore(dlg, True)
-        self.assertEqual((self.stored(), told), (None, [0]), "stored on, but Windows' option off, no put-back")
+        self.assertEqual((self.stored(), told), (None, [1000]), "stored on, but Windows' option off")
         self.assertIs(self.stored_settings["AutoRestore"], True)
 
     def test_start_with_windows_turns_it_on_and_off(self):
@@ -856,7 +1034,7 @@ class Setting(unittest.TestCase):
             self.assertIs(SW.SettingsWindow._set_startup(dlg, True), True)
             self.assertEqual((self.stored(), told), (1, [1000]))
             self.assertIs(SW.SettingsWindow._set_startup(dlg, False), False)
-        self.assertEqual((self.stored(), told), (0, [1000, 0]))
+        self.assertEqual((self.stored(), told), (0, [1000, 1000]))
 
     def test_a_write_failure_is_told(self):
         from src import settings_window as SW
@@ -881,28 +1059,29 @@ class Setting(unittest.TestCase):
         from src import settings_window as SW
         from src import strings as L
         self.assertEqual(SW.OPTION_ROWS, 6)
-        self.assertEqual(L.t("settings.autoRestore"), "Auto-Restore Applications")
+        self.assertEqual(L.t("settings.autoRestore"), "Auto-Restore Applications On Startup")
         self.assertEqual(L.t("settings.returnRestore"), "Restore Applications When Displays Return")
         self.assertNotIn("settings.restoreApps", L._TEXT, "one option: the other is merged into it")
         self.assertFalse(hasattr(SW, "ID_RESTORE_APPS"))
         import inspect
         src = inspect.getsource(SW.SettingsWindow.__init__)
-        at = [src.index(f'"{k}"') for k in ("settings.gpu", "settings.startup", "settings.returnRestore",
-                                            "settings.autoRestore", "settings.advanced")]
-        self.assertEqual(at, sorted(at), "Use GPU Acceleration, then Start With Windows right above it")
+        at = [src.index(f'"{k}"') for k in ("settings.gpu", "settings.startup", "settings.autoRestore",
+                                            "settings.returnRestore", "settings.advanced")]
+        self.assertEqual(at, sorted(at), "Use GPU Acceleration, Start With Windows, Auto-Restore Applications On "
+                                         "Startup under it (user's), then Restore Applications When Displays Return")
         self.assertEqual(SW.RULE_ABOVE, 3, "the line is above the 4th row, Start With Windows")
         self.assertIn("SS_ETCHEDHORZ, ID_RULE,", src)
         self.assertLess(src.index("SS_ETCHEDHORZ, ID_RULE_ADVANCED"), src.index('"settings.advanced"'),
                         "the same line above Show Advanced")
 
-    def test_greyed_while_start_with_windows_is_off_and_the_slider_while_not_in_effect(self):
+    def test_greyed_while_start_with_windows_is_off_the_slider_never(self):
         from src import settings_window as SW
         enabled = {}
         for usable, on in ((False, False), (False, True), (True, False), (True, True)):
             dlg = SimpleNamespace(_controls={SW.ID_AUTO_RESTORE: 9, SW.ID_RETURN_RESTORE: 8, SW.ID_SETTLE: 1,
-                                             SW.ID_SETTLE_VALUE: 2, SW.ID_SETTLE_HINT: 3, SW.ID_SETTLE_LABEL: 4},
+                                             SW.ID_SETTLE_VALUE: 2, SW.ID_SETTLE_LABEL: 4},
                                   _auto_restore_usable=lambda u=usable: u)
-            dlg._show_sliders = lambda show, d=dlg: SW.SettingsWindow._show_sliders(d, show)
+            dlg._show_sliders = lambda d=dlg: SW.SettingsWindow._show_sliders(d)
             enabled.clear()
             with mock.patch.object(SW.settings, "get", side_effect=lambda k, v=on: v), \
                     mock.patch.object(SW.settings, "stepped", return_value=1000), \
@@ -911,8 +1090,7 @@ class Setting(unittest.TestCase):
                 SW.SettingsWindow._show_auto_restore(dlg)
             self.assertIs(enabled.pop(9), usable, "the checkbox: greyed while Start With Windows is off")
             self.assertIs(enabled.pop(8), usable, "Restore Applications When Displays Return: the same")
-            self.assertEqual(set(enabled.values()), {usable and on}, (usable, on))
-            self.assertEqual(len(enabled), 4, "slider, time, hint and label")
+            self.assertEqual(enabled, {}, "Layout Restore Delay: never greyed (Load uses it too)")
 
     def test_usable_while_start_with_windows_is_ticked_or_in_test_mode(self):
         from src import settings_window as SW
@@ -976,7 +1154,8 @@ class Setting(unittest.TestCase):
         self.assertEqual(self.stored(), 0, "the folder's setting (off): Windows' option off")
         from test_settings import code, init_statements
         body = init_statements(T.TrayApp.__init__)
-        self.assertIn(code("self.mgr.restore_apps = settings.auto_restore()"), body)
+        self.assertIn(code("restore = at_signin and settings.auto_restore()"), body)
+        self.assertIn(code("self.mgr.restore_at_start = self.mgr.restore_apps = restore"), body)
         self.assertIn(code("self._follow_auto_restore()"), body)
 
 if __name__ == "__main__":

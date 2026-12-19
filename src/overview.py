@@ -35,6 +35,10 @@ WHITE = (255, 255, 255)
 CAPTION_TEXT = (225, 225, 235)
 
 MAX_TILES = 9
+# a full-screen window minimizing itself as the Overview opens gives the focus away (Windows' SW_MINIMIZE activates the
+# window under it): the Overview takes it back once, within this time of opening, instead of closing
+REGAIN_MS = 1000
+WM_REGAIN = G.WM_APP + 1  # (posted to itself: never SetForegroundWindow inside WM_ACTIVATE)
 
 
 def _c(c) -> int:
@@ -229,6 +233,7 @@ class Overview(G.Window):
         scr = N.pick_screen(N.screens(), N.cursor_pos())
         if scr is None:
             return  # no display reported right now (Windows is reconfiguring them): nothing to open on
+        mgr.focus_leaving()  # (before it takes the focus: a full-screen window in front may minimize itself)
         cls(mgr, scr)
 
     def __init__(self, mgr: DesktopManager, scr: N.Screen):
@@ -263,6 +268,8 @@ class Overview(G.Window):
         self._drop = None         # Card / Row highlighted as drop target
         self._tracking = False
         self._tips = None
+        self._opened_at = N.tick_count64()
+        self._regained = False
 
         l, t, r, b = scr.work
         w, h = r - l, b - t
@@ -286,10 +293,26 @@ class Overview(G.Window):
     def font(self, pt: float, bold: bool = False, italic: bool = False) -> int:
         return G.font(pt, self._dpi, bold, italic)
 
-    def close(self) -> None:
+    def close(self, give_back: bool = True) -> None:
+        # give_back: a full-screen window that minimized itself when it opened goes back in front, when the Overview
+        # still has the focus (Esc; not a click elsewhere, nor a window clicked to go to)
         if self.hwnd and not self._closing:
             self._closing = True
+            self._focus_back(give_back and N.get_foreground() == self.hwnd)
             self.destroy()
+
+    def _focus_back(self, restore: bool) -> None:
+        self._mgr.focus_back(restore)
+
+    def _takes_focus_back(self) -> bool:
+        # Deactivated right after opening by the full-screen window in front minimizing itself (REGAIN_MS): once
+        if self._regained or N.tick_count64() - self._opened_at > REGAIN_MS or not self._focus_minimized():
+            return False
+        self._regained = True
+        return True
+
+    def _focus_minimized(self) -> bool:
+        return self._mgr.focus_minimized()
 
     def _icon(self, h: int) -> int:
         # Window icons, fetched once per overview session (fetching can wait up to 120 ms).
@@ -584,8 +607,15 @@ class Overview(G.Window):
             return 1
         if msg == G.WM_ACTIVATE:
             if G.loword(wp) == G.WA_INACTIVE and not self._acting and not self._drag:
-                G.PostMessageW(self.hwnd, G.WM_CLOSE, 0, 0)  # clicking elsewhere closes the overview
+                if self._takes_focus_back():
+                    G.PostMessageW(self.hwnd, WM_REGAIN, 0, 0)
+                else:
+                    G.PostMessageW(self.hwnd, G.WM_CLOSE, 0, 0)  # clicking elsewhere closes the overview
             return None
+        if msg == WM_REGAIN:
+            G.SetForegroundWindow(self.hwnd)
+            G.SetFocus(self.hwnd)
+            return 0
         if msg == G.WM_CLOSE:
             if not self._acting:
                 self.close()
@@ -782,7 +812,7 @@ class Overview(G.Window):
         press = (kind, item)
         if kind == "tile":
             h = press[1].win.handle
-            self.close()
+            self.close(give_back=False)
             self._mgr.focus_window(h)
         elif kind == "card":
             c = press[1]
@@ -832,7 +862,7 @@ class Overview(G.Window):
             device, local = targets[chosen]
             self.act(lambda: self._mgr.move_window_to_desktop(handle, device, local))
         elif chosen == goto:
-            self.close()
+            self.close(give_back=False)
             self._mgr.focus_window(handle)
         elif chosen == delete and self.CAN_DELETE:
             self.act(lambda: self._mgr.delete_window(handle))

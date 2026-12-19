@@ -880,11 +880,14 @@ def _all_pids() -> list[int]:
     return [p for p in pids[:got.value // sizeof(DWORD)] if p]
 
 
-def running_programs() -> set[str]:
-    # Lowercased paths of the programs running now (those this user can query).
+def running_programs(skip_pid: int = 0) -> set[str]:
+    # Lowercased paths of the programs running now (those this user can query), but process `skip_pid`'s
+    # (DisplayDesktop's own: another app on its interpreter, pythonw.exe, would always count as running)
     out = set()
     buf = create_unicode_buffer(1024)
     for pid in _all_pids():
+        if pid == skip_pid:
+            continue
         p = _OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if not p:
             continue

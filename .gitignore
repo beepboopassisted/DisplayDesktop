@@ -4,3 +4,4 @@ __pycache__/
 display.desktop.*.json
 .dep.ignore
 .dep.sync
+src/tests/live_load_apps.py

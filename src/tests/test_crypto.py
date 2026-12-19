@@ -479,7 +479,7 @@ class FileFormat(Base):
         self.addCleanup(p.stop)
         for code, key in ((layout.LOCKED, "msg.loadLocked"),):
             app = SimpleNamespace(exiting=False, mgr=mock.Mock(), balloon=mock.Mock(), ask_key=mock.Mock(),
-                                  _confirm=lambda k: True)
+                                  _ask_load=lambda: True)
             app.mgr.load_desktops.return_value = code
             T.TrayApp.run_command(app, T.ID_LOAD)
             app.balloon.assert_called_once_with(T.L.t(key), warning=True)

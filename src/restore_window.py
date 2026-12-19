@@ -9,6 +9,7 @@
 #   report), and on request. Settings Folder, Restore Hidden Windows, Try Key, Recreate Files, Quit,
 #   Continue.
 # - ApplyKeyWindow, KeyWindow: the encryption key questions.
+# - ClearWindow, LoadWindow: Clear Desktops' question (which) and Load's (Yes / No, Auto-Restore Applications).
 from __future__ import annotations
 
 import ctypes
@@ -19,7 +20,8 @@ from collections.abc import Callable
 from . import gui as G
 from . import native as N
 from . import strings as L
-from .settings_window import (BROWSE_W, BS_DEFPUSHBUTTON, COLOR_BTNFACE, ES_AUTOHSCROLL, ES_PASSWORD, IDCANCEL,
+from .settings_window import (BM_GETCHECK, BM_SETCHECK, BROWSE_W, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, COLOR_BTNFACE,
+                              ES_AUTOHSCROLL, ES_PASSWORD, IDCANCEL,
                               IDOK, TEXT_SCALE, WM_CTLCOLORBTN, WM_CTLCOLORSTATIC, WM_SETFONT, WM_SETICON,
                               WS_CHILD, WS_DISABLED, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_SYSMENU, WS_TABSTOP,
                               WS_VISIBLE, _ActivateActCtx, _AdjustWindowRectExForDpi, _DeactivateActCtx,
@@ -788,14 +790,84 @@ class ClearWindow(_Dialog):
         G.dialogs.discard(self._own)
 
 
-def ask_clear(owner: int = 0):
-    # Clear Desktops' question: "current", "all", or None (cancelled, closed, or it can't open). Modal
-    # (over `owner` when given): returns once answered
+ID_LOAD_APPS = 232  # LoadWindow's Auto-Restore Applications checkbox (its Yes: IDYES, its No: IDNO)
+IDNO = 7
+LOAD_W = 360
+
+
+class LoadWindow(_Dialog):
+    # Load asks first: Yes loads, No (the default: Enter, Esc and closing it any other way are No too) doesn't. Its
+    # "Auto-Restore Applications" checkbox (user's), ticked as `apps` (the last answer: setting LoadApps) = whether
+    # Load also starts the saved apps that aren't running. `choice` = None (No) or the checkbox's state (Yes)
+    WINDOW_CLASS = "DisplayDesktop.Load"
+
+    def __init__(self, apps: bool = True, owner: int = 0):
+        super().__init__()
+        self.choice = None
+        self._owner = owner
+        try:
+            self._open(L.t("load.title"), 0, LOAD_W, 120, owner=owner)
+            self._build(apps)
+        except BaseException:
+            if self.hwnd:
+                self.destroy()  # (half built: never left behind, invisible, in G.dialogs)
+            raise
+
+    def _build(self, apps: bool) -> None:
+        s = self.s
+        cookie = c_size_t()
+        ctx = _visual_styles()
+        active = bool(ctx) and _ActivateActCtx(ctx, byref(cookie))
+        try:
+            text = L.t("msg.loadConfirm")
+            tw = self.cw - s(32)
+            th = self._text_height(text, tw)
+            self._fit_height(s(16) + th + s(12) + s(24) + s(16) + s(28) + s(14))
+            self._add("STATIC", text, SS_NOPREFIX, ID_TEXT, s(16), s(16), tw, th)
+            box = self._add("BUTTON", L.t("load.apps"), WS_TABSTOP | BS_AUTOCHECKBOX, ID_LOAD_APPS, s(16),
+                            s(16) + th + s(12), tw, s(24))
+            G.SendMessageW(box, BM_SETCHECK, 1 if apps else 0, None)
+            by = self.ch - s(14 + 28)
+            self._add("BUTTON", L.t("load.yes"), WS_TABSTOP, G.IDYES, self.cw - s(16 + 88 + 8 + 88), by, s(88), s(28))
+            self._add("BUTTON", L.t("load.no"), WS_TABSTOP | BS_DEFPUSHBUTTON, IDNO, self.cw - s(16 + 88), by,
+                      s(88), s(28))
+        finally:
+            if active:
+                _DeactivateActCtx(0, cookie.value)
+        self._show(IDNO)
+
+    def _finish(self, choice) -> None:
+        # (its owner enabled again BEFORE this goes: else another app's window comes up over it)
+        self.choice = choice
+        if self._owner:
+            _EnableWindow(self._owner, True)
+        self.destroy()
+
+    def on_message(self, msg, wp, lp):
+        if msg == G.WM_COMMAND:
+            cid = G.loword(wp)
+            if cid == G.IDYES:
+                self._finish(G.SendMessageW(self._controls[ID_LOAD_APPS], BM_GETCHECK, 0, None) == 1)
+            elif cid in (IDNO, IDOK, IDCANCEL):  # (Enter on No, Esc)
+                self._finish(None)
+            return 0
+        if msg == G.WM_CLOSE:
+            self._finish(None)
+            return 0
+        return self._paint_message(msg, wp)
+
+    def on_destroyed(self) -> None:
+        G.dialogs.discard(self._own)
+
+
+def _answer(cls, owner: int, *args):
+    # A question (ClearWindow, LoadWindow) shown modally (over `owner` when given) until answered: its `choice`;
+    # None when it can't open (no display, no window)
     if N.pick_screen(N.screens(), N.cursor_pos()) is None:
         return None
     try:
-        win = ClearWindow(owner)
-    except Exception:  # noqa: BLE001 - the question can't open: nothing is cleared, never an error
+        win = cls(*args, owner=owner)
+    except Exception:  # noqa: BLE001 - the question can't open: nothing is done, never an error
         return None
     if owner:
         _EnableWindow(owner, False)
@@ -805,8 +877,20 @@ def ask_clear(owner: int = 0):
         if owner:
             _EnableWindow(owner, True)
         if win.hwnd:
-            win.destroy()  # (the loop ended without an answer: the app is quitting. Nothing cleared)
+            win.destroy()  # (the loop ended without an answer: the app is quitting. Nothing done)
     return win.choice
+
+
+def ask_clear(owner: int = 0):
+    # Clear Desktops' question: "current", "all", or None (cancelled, closed, or it can't open). Modal: returns once
+    # answered
+    return _answer(ClearWindow, owner)
+
+
+def ask_load(apps: bool = True, owner: int = 0):
+    # Load's question: None (No, closed, or it can't open), else whether Load also starts the saved apps (its
+    # Auto-Restore Applications checkbox, ticked as `apps`). Modal: returns once answered
+    return _answer(LoadWindow, owner, apps)
 
 
 class BadFolderWindow(_ReportDialog):

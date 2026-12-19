@@ -21,11 +21,12 @@ DEFAULTS: dict[str, bool | int | str] = {
     "Previews": True,       # Enable Overview Previews (off: no window captures; hidden windows show as icons)
     "ShowAdvanced": False,  # Settings shows its Advanced options
     "MachineCode": False,   # Machine-code Scan (Settings > Advanced): native.set_machine_code
-    "AutoRestore": True,    # Auto-Restore Applications (with Start With Windows: auto_restore)
+    "AutoRestore": True,    # Auto-Restore Applications On Startup (with Start With Windows: auto_restore)
     "ReturnRestore": False,  # Restore Applications When Displays Return (off by default; with Start With Windows: return_restore)
-    "SettleMs": 1000,       # ... for this long after (ms; RANGES)
+    "LoadApps": True,       # Load's Auto-Restore Applications checkbox, as last answered (a profile picked follows it)
+    "SettleMs": 1000,       # Layout Restore Delay (Settings > Advanced): the put-back watch's time (ms; RANGES)
 }
-SETTLE_MIN_MS, SETTLE_MAX_MS, SETTLE_STEP_MS = 500, 3000, 500
+SETTLE_MIN_MS, SETTLE_MAX_MS, SETTLE_STEP_MS = 250, 3000, 250  # (user's: down to 0.25 s, in 0.25 s steps)
 # a slider's setting -> (lowest, highest, step) in ms
 RANGES = {"SettleMs": (SETTLE_MIN_MS, SETTLE_MAX_MS, SETTLE_STEP_MS)}
 
@@ -38,8 +39,9 @@ def stepped(key: str) -> int:
 
 
 def auto_restore() -> bool:
-    # Auto-Restore Applications in effect: its setting, while DisplayDesktop starts with Windows (a
-    # test-mode copy, which never touches the Startup folder: the setting alone)
+    # Auto-Restore Applications On Startup in effect: its setting, while DisplayDesktop starts with Windows (a
+    # test-mode copy, which never touches the Startup folder: the setting alone). It acts only at the start Windows
+    # makes at sign-in (app.STARTUP_ARG; user's rule: a start by hand or a restart restores nothing)
     from . import startup
     return bool(get("AutoRestore")) and (not startup.can_manage() or startup.is_enabled())
 
@@ -52,12 +54,14 @@ def return_restore() -> bool:
 
 
 def settle_ms() -> int:
-    # The put-back time in ms of windows placed at startup or when displays return (0: both options off).
-    return settle_ms_stored() if auto_restore() or return_restore() else 0
+    # Layout Restore Delay in ms: how long windows put back (the sign-in start's restore, Load, displays
+    # returning) are watched and put back again if their app moves them. Always the slider's time: the watch only
+    # runs while a restore does.
+    return stepped("SettleMs")
 
 
 def settle_ms_stored() -> int:
-    # Auto-Restore Applications's slider time in ms, on or off.
+    # (the same: the slider's time; also the wait between a packaged app's window starts)
     return stepped("SettleMs")
 _known: dict[str, bool | int | str] | None = None  # the stored values last read or written (None: not yet)
 _dirty = False  # _known has a change not written yet

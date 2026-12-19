@@ -1177,30 +1177,30 @@ def main() -> int:
             pump(50)
             check(calls[-1:] == [("gpu", True)] and dlg.checked(SW.ID_GPU), "and back on")
             rows = [N.get_window_rect(ctl[c]) for c in (SW.ID_START_MENU, SW.ID_PREVIEWS, SW.ID_GPU, SW.ID_STARTUP,
-                                                        SW.ID_RETURN_RESTORE, SW.ID_AUTO_RESTORE)]
+                                                        SW.ID_AUTO_RESTORE, SW.ID_RETURN_RESTORE)]
             line, line2 = N.get_window_rect(ctl[SW.ID_RULE]), N.get_window_rect(ctl[SW.ID_RULE_ADVANCED])
-            check(N.get_title(ctl[SW.ID_AUTO_RESTORE]) == "Auto-Restore Applications"
+            check(N.get_title(ctl[SW.ID_AUTO_RESTORE]) == "Auto-Restore Applications On Startup"
                   and N.get_title(ctl[SW.ID_RETURN_RESTORE]) == "Restore Applications When Displays Return"
                   and N.get_title(ctl[SW.ID_PREVIEWS]) == "Enable Overview Previews"
-                  and all(r[0] == rows[0][0] for r in rows) and all(a[3] <= b[1] for a, b in zip(rows, rows[1:]))
+                  and all(r[0] == rows[0][0] for i, r in enumerate(rows) if i != 4)
+                  and rows[4][0] == rows[0][0] + dlg._s(SW.SUB_INDENT)
+                  and all(a[3] <= b[1] for a, b in zip(rows, rows[1:]))
                   and rows[2][3] <= line[1] and line[3] <= rows[3][1]
-                  and N.get_window_rect(ctl[SW.ID_SETTLE])[3] <= line2[1]
-                  and line2[3] <= N.get_window_rect(ctl[SW.ID_ADVANCED])[1]
+                  and rows[5][3] <= line2[1] and line2[3] <= N.get_window_rect(ctl[SW.ID_ADVANCED])[1]
                   and (line[0], line[2]) == (line2[0], line2[2]),
                   f"option rows: Add To Start Menu, Enable Overview Previews, Use GPU Acceleration, a line, "
-                  f"Start With Windows, Restore Applications When Displays Return, Auto-Restore Applications, "
-                  f"the slider, the same line, Show Advanced "
-                  f"({rows}, lines {line} {line2})")
+                  f"Start With Windows, Auto-Restore Applications On Startup (indented), Restore Applications When "
+                  f"Displays Return, the same line, Show Advanced ({rows}, lines {line} {line2})")
             next_in_z = N._f(N.user32, "GetWindow", N.H, N.H, ctypes.c_uint)  # GW_HWNDNEXT 2: the tab order
-            wanted = (SW.ID_START_MENU, SW.ID_PREVIEWS, SW.ID_GPU, SW.ID_STARTUP, SW.ID_RETURN_RESTORE,
-                      SW.ID_AUTO_RESTORE, SW.ID_SETTLE, SW.ID_ADVANCED)
+            wanted = (SW.ID_START_MENU, SW.ID_PREVIEWS, SW.ID_GPU, SW.ID_STARTUP, SW.ID_AUTO_RESTORE,
+                      SW.ID_RETURN_RESTORE, SW.ID_ADVANCED, SW.ID_SETTLE)
             by_hwnd = {ctl[c]: c for c in wanted}
             tab, h = [], ctl[SW.ID_START_MENU]
             while h and len(tab) < len(wanted):
                 if h in by_hwnd:
                     tab.append(by_hwnd[h])
                 h = next_in_z(h, 2)
-            check(tuple(tab) == wanted, f"tab order follows the rows, then Show Advanced ({tab})")
+            check(tuple(tab) == wanted, f"tab order follows the rows, Show Advanced, then its box ({tab})")
             np = ctl[SW.ID_PREVIEWS]
             np_rc = N.get_window_rect(np)
             ideal = SW._SIZE()
@@ -1228,58 +1228,57 @@ def main() -> int:
             pump(50)
             check(calls[-2:] == [("startup", True), ("restart apps", True)] and is_enabled(ctl[SW.ID_AUTO_RESTORE]),
                   f"Start With Windows on again: Windows' option on with it ({calls[-2:]})")
-            # Auto-Restore Applications: the last option row, its hint and slider under it (above Show Advanced)
-            ar, bar, val, hint, label = (ctl[c] for c in (SW.ID_AUTO_RESTORE, SW.ID_SETTLE, SW.ID_SETTLE_VALUE,
-                                                           SW.ID_SETTLE_HINT, SW.ID_SETTLE_LABEL))
-            ar_rc, bar_rc, hint_rc = N.get_window_rect(ar), N.get_window_rect(bar), N.get_window_rect(hint)
-            label_rc = N.get_window_rect(label)
+            # Auto-Restore Applications On Startup: under Start With Windows, indented (part of it); Layout Restore
+            # Delay: the Advanced box's first row, its label on the left, its time on the right (user's)
+            if not dlg.checked(SW.ID_ADVANCED):
+                G.SendMessageW(ctl[SW.ID_ADVANCED], BM_CLICK, 0, None)
+                pump(50)
+            ar, bar, val, label = (ctl[c] for c in (SW.ID_AUTO_RESTORE, SW.ID_SETTLE, SW.ID_SETTLE_VALUE,
+                                                    SW.ID_SETTLE_LABEL))
+            ar_rc, bar_rc, label_rc = N.get_window_rect(ar), N.get_window_rect(bar), N.get_window_rect(label)
+            su_rc, rr_rc = N.get_window_rect(ctl[SW.ID_STARTUP]), N.get_window_rect(ctl[SW.ID_RETURN_RESTORE])
             track = N.RECT()
             G.SendMessageW(bar, SW.TBM_GETCHANNELRECT, 0, ctypes.addressof(track))
             track_mid = bar_rc[1] + (track.top + track.bottom) // 2
-            check(N.get_title(label) == "Delay" and label_rc[2] <= bar_rc[0] + dlg._s(4) and label_rc[0] == hint_rc[0]
+            check(N.get_title(ar) == "Auto-Restore Applications On Startup" and su_rc[3] <= ar_rc[1]
+                  and ar_rc[3] <= rr_rc[1] and ar_rc[0] - su_rc[0] == dlg._s(SW.SUB_INDENT),
+                  f"Auto-Restore Applications On Startup under Start With Windows, indented (rows {su_rc} {ar_rc})")
+            check(N.get_title(label) == "Layout Restore Delay" and label_rc[2] <= bar_rc[0] + dlg._s(4)
                   and track.bottom > track.top
                   and abs((label_rc[1] + label_rc[3]) // 2 + dlg._s(SW.SLIDER_TEXT_UP) - track_mid) <= 1
-                  and N.get_window_rect(val)[1::2] == (label_rc[1] + dlg._s(SW.SLIDER_TIME_DOWN),
-                                                       label_rc[3] + dlg._s(SW.SLIDER_TIME_DOWN))
-                  and 0 <= N.get_window_rect(val)[0] - bar_rc[2] <= dlg._s(SW.SLIDER_GAP) + 1,
-                  f"\"Delay\" left of the slider and its time on the right, level with its track (the time SLIDER_TIME_DOWN lower), under the hint's "
-                  f"start (label {label_rc}, time {N.get_window_rect(val)}, track middle {track_mid}, slider {bar_rc})")
+                  and 0 <= N.get_window_rect(val)[0] - bar_rc[2] <= dlg._s(SW.SLIDER_GAP) + 1
+                  and N.get_window_rect(ctl[SW.ID_ADVANCED])[3] <= bar_rc[1]
+                  and bar_rc[3] <= N.get_window_rect(ctl[SW.ID_FOLDER_LABEL])[1]
+                  and label_rc[0] == N.get_window_rect(ctl[SW.ID_FOLDER_LABEL])[0]
+                  and N.get_class(bar) == "msctls_trackbar32" and N.get_title(val) == "1.00 s"
+                  and G.SendMessageW(bar, SW.TBM_GETPOS, 0, None) == 4,
+                  f"\"Layout Restore Delay\" left of its slider, the box's first row at its left, 1.00 s "
+                  f"(label {label_rc}, slider {bar_rc}, time {N.get_window_rect(val)})")
             enabled = ctypes.windll.user32.IsWindowEnabled
-            check(N.get_title(ar) == "Auto-Restore Applications"
-                  and N.get_title(hint) == "(Increase Delay For Slower Computers/Applications)"
-                  and ar_rc[3] <= hint_rc[1] and hint_rc[3] <= bar_rc[1]
-                  and bar_rc[3] <= N.get_window_rect(ctl[SW.ID_ADVANCED])[1]
-                  and N.get_class(bar) == "msctls_trackbar32" and N.get_title(val) == "1.0 s"
-                  and G.SendMessageW(bar, SW.TBM_GETPOS, 0, None) == 2,
-                  f"Auto-Restore Applications, its hint, then its slider at 1.0 s (row {ar_rc}, hint {hint_rc}, slider {bar_rc})")
-            stored = {"AutoRestore": True, "ReturnRestore": False, "SettleMs": 1000}  # (the slider serves both)
+            stored = {"AutoRestore": True, "ReturnRestore": False, "SettleMs": 1000}
             told = []
             dlg._on_settle = told.append
             with mock.patch.object(SW.settings, "get", side_effect=lambda k: stored.get(k, True)), \
                     mock.patch.object(SW.settings, "set", side_effect=stored.__setitem__):
                 G.SendMessageW(ar, BM_CLICK, 0, None)
                 pump(50)
-                check(not dlg.checked(SW.ID_AUTO_RESTORE) and stored["AutoRestore"] is False and told == [0]
-                      and calls[-1:] == [("restart apps", False)]
-                      and not enabled(bar) and not enabled(hint) and not enabled(val) and not enabled(label),
-                      "click Auto-Restore Applications: off (no app starts, no put-back, Windows' option "
-                      "off), its hint and slider greyed")
+                check(not dlg.checked(SW.ID_AUTO_RESTORE) and stored["AutoRestore"] is False
+                      and calls[-1:] == [("restart apps", False)] and enabled(bar) and enabled(label),
+                      "click Auto-Restore Applications On Startup: off (Windows' option off); the slider stays usable")
                 G.SendMessageW(ar, BM_CLICK, 0, None)
                 pump(50)
-                check(dlg.checked(SW.ID_AUTO_RESTORE) and told == [0, 1000] and enabled(bar) and enabled(hint)
-                      and enabled(label) and calls[-1:] == [("restart apps", True)],
-                      "and back on, at its time")
+                check(dlg.checked(SW.ID_AUTO_RESTORE) and calls[-1:] == [("restart apps", True)], "and back on")
                 G.SendMessageW(bar, 0x0100, 0x23, 0)  # WM_KEYDOWN End: the slider's notification path
                 pump(50)
-                check(stored["SettleMs"] == 3000 and told[-1] == 3000 and N.get_title(val) == "3.0 s",
-                      f"slider to its end: 3.0 s, stored and used at once ({told})")
+                check(stored["SettleMs"] == 3000 and told[-1] == 3000 and N.get_title(val) == "3.00 s",
+                      f"slider to its end: 3.00 s, stored and used at once ({told})")
                 G.SendMessageW(bar, 0x0100, 0x24, 0)  # Home
                 pump(50)
-                check(stored["SettleMs"] == 500 and told[-1] == 500 and N.get_title(val) == "0.5 s",
-                      "slider to its start: 0.5 s")
+                check(stored["SettleMs"] == 250 and told[-1] == 250 and N.get_title(val) == "0.25 s",
+                      "slider to its start: 0.25 s")
                 G.SendMessageW(bar, 0x0100, 0x27, 0)  # Right: one step
                 pump(50)
-                check(stored["SettleMs"] == 1000 and N.get_title(val) == "1.0 s", "one step right: 1.0 s (0.5 s steps)")
+                check(stored["SettleMs"] == 500 and N.get_title(val) == "0.50 s", "one step right: 0.50 s (0.25 s steps)")
             check(not hasattr(SW, "ID_GPU_LIST") and not any(
                       N.get_class(h) == "ComboBox" for h in ctl.values() if h),
                   "no GPU selector (each monitor uses its own GPU)")
@@ -1327,7 +1326,7 @@ def main() -> int:
                     def fake(latest=latest):
                         if isinstance(latest, BaseException):
                             raise latest
-                        return UPD.Latest(latest, "https://github.com/beepboopassisted/DisplayDesktop/releases/x.zip")
+                        return UPD.Latest(latest, f"https://github.com/{UPD.REPO}/releases/x.zip")
                     with mock.patch.object(UPD, "fetch", fake):
                         G.SendMessageW(upd_btn, BM_CLICK, 0, None)
                         pump_until(lambda: UW.UpdateWindow.current is not None and UW.UpdateWindow.current.checked.is_set(), 5)
@@ -1341,7 +1340,7 @@ def main() -> int:
                         if can:
                             G.SendMessageW(dl, BM_CLICK, 0, None)
                             pump(50)
-                            check(shell[-1:] == ["https://github.com/beepboopassisted/DisplayDesktop/releases/x.zip"],
+                            check(shell[-1:] == [f"https://github.com/{UPD.REPO}/releases/x.zip"],
                                   "Download Latest opens the release's zip")
                         G.SendMessageW(uw._controls[SW.IDOK], BM_CLICK, 0, None)
                         pump(50)
@@ -2027,11 +2026,12 @@ def main() -> int:
                 w = len(px[0])
                 right = w - s(TM.TEXT_RIGHT)
                 has_right_ink = any(right - s(12) <= x <= right for x in ink(px))
-                if it.arrow:
+                if it.arrow or it.sub:
                     ok_arrows &= has_right_ink and bool(ink(px))
                 else:
                     ok_plain &= not has_right_ink and bool(ink(px))
-            check(ok_arrows, "Overview / Left / Right: shortcut and arrow at the right edge")
+            check(ok_arrows, "Overview / Left / Right: shortcut and arrow at the right edge; the profile item: its "
+                             "chevron there")
             check(ok_plain, "the other items have only their label (no shortcut column)")
             def close(a: int, b: int) -> bool:
                 # (ClearType text on screen and in a bitmap may differ by a level or two per channel: the

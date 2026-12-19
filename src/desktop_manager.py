@@ -21,7 +21,7 @@ from collections.abc import Callable
 
 from . import native as N
 from .last_shown import LastShown
-from .layout import Entry, Place, WindowLayout, number_new, order_of, setup_key
+from .layout import NO_PROFILE, Entry, Place, WindowLayout, exe_key, number_new, order_of, setup_key
 from .places import REFRESH_MS, WindowPlaces, same_boot
 from .reopen import Instances
 from . import datafolder, paths
@@ -38,6 +38,8 @@ RELAUNCH_AFTER_MS = 5000  # Auto-Restore Applications: apps start again this lon
 # Applications' slider; an app reopening its own session gets its windows back by itself); a start bringing
 # none within APP_WAIT_MS ends it
 APP_WAIT_MS = 20_000
+# Load starts the saved apps that don't run: their windows go to the saved places as they open, for this long
+LOAD_GRACE_MS = 60_000
 # Auto-Restore Applications: a window put back at startup that its app moves or shows again right after (a
 # browser restoring its own session places its windows a moment after they open) is put back again:
 # for DesktopManager.settle_ms after its placement (the setting; SETTLE_MS by default), at most
@@ -63,6 +65,11 @@ ACTIVATING_SHOWS = {1, 2, 3, 5, 9, 10}  # SW_* that activate the window (a retry
 # (Windows has no other way to maximize); a switch gives the focus back to its last active window.
 SHOW_LATER = {N.SW_SHOWMAXIMIZED: N.SW_SHOWMAXIMIZED, N.SW_SHOWMINIMIZED: N.SW_SHOWMINNOACTIVE}
 
+# A full-screen window (a browser's F11, a video, a game in a borderless window: no title bar, its frame a whole
+# monitor) may miss its monitor's edges by this much (a browser's leaves the last row): moved to another monitor, it
+# covers that monitor (as a maximized frame follows its work area)
+FULL_SCREEN_SLACK = 2
+
 CLASS_BLACKLIST = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
                    "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow"}
 TRANSIENT_CLASSES = {"tooltips_class32", "#32768", "SysShadow", "Auto-Suggest Dropdown"}
@@ -74,7 +81,9 @@ DesktopEntry = namedtuple("DesktopEntry", "local_index global_number is_current 
 MonitorEntry = namedtuple("MonitorEntry", "device ordinal desktops name", defaults=("",))  # name: the display's
 SavedMonitor = namedtuple("SavedMonitor", "device ordinal name work")  # (saved_layout: a display attached now)
 # shift: main work area's top-left; setup: its displays (setup_key); attached: those are the displays attached now
-SavedSetup = namedtuple("SavedSetup", "monitors shift entries showing setup attached", defaults=((), True))
+# (profile: whose save, None = the one in use; Edit's pulldown lists every profile's layouts)
+SavedSetup = namedtuple("SavedSetup", "monitors shift entries showing setup attached profile",
+                        defaults=((), True, None))
 SAVED_DEVICE = "saved:"  # + display name: a display of a saved layout that isn't attached (Edit's device ids)
 GUESS_WORK = (1920, 1040)  # a saved display's work-area size when the save has none (saved before 1.2.1)
 
@@ -89,6 +98,7 @@ class MonitorState:
         self.pending_show = -1
         self.pending_until = 0
         self.work = (0, 0, 0, 0)  # last known work area (its windows are moved from here if unplugged)
+        self.bounds = (0, 0, 0, 0)  # last known monitor rectangle (a full-screen window on it, if unplugged)
         self.path = ""  # the monitor's device interface path: the state follows it when \\.\DISPLAYn names change
 
 
@@ -105,6 +115,38 @@ def display_names(screens, monitor_paths: dict[str, str], name_of) -> dict[str, 
         n = seen[base] = seen.get(base, 0) + 1
         out[s.device] = base if n == 1 else f"{base} ({n})"
     return out
+
+
+def _base_name(name: str) -> str:
+    # A display name without the " (n)" display_names gives identical displays
+    if name.endswith(")"):
+        i = name.rfind(" (")
+        if i > 0 and name[i + 2:-1].isdigit():
+            return name[:i]
+    return name
+
+
+def own_command(cmd: str, exe: str):
+    # A recorded command line (places.json) only when its program is `exe` itself: by its path (any slashes) as it is,
+    # or by its file name alone (started from a prompt: "python C:\tools\app.py") run by `exe`'s full path with the same
+    # arguments; else `exe` alone: a record never starts another program. (Not a defence against whoever can write
+    # the settings folder: the saved program itself comes from there too)
+    s = cmd.lstrip() if isinstance(cmd, str) else ""
+    if s.startswith('"'):
+        end = s.find('"', 1)
+        prog, rest = (s[1:end], s[end + 1:]) if end > 1 else ("", "")
+    else:
+        parts = s.split(None, 1)
+        prog, rest = (parts[0], parts[1] if len(parts) > 1 else "") if parts else ("", "")
+    if not prog:
+        return [exe]
+    if os.path.isabs(prog):
+        return cmd if exe_key(os.path.normpath(prog)) == exe_key(os.path.normpath(exe)) else [exe]
+    name = prog if os.path.splitext(prog)[1] else prog + ".exe"
+    if "/" in prog or "\\" in prog or name.lower() != os.path.basename(exe).lower():
+        return [exe]
+    rest = rest.strip()
+    return f'"{exe}" {rest}' if rest else f'"{exe}"'
 
 
 class Displaced:
@@ -193,6 +235,12 @@ class DesktopManager:
         self._monitors: dict[str, MonitorState] = {}
         self._hidden: dict[int, None] = {}
         self._quiet: set[int] = set()  # ours hidden quietly (native.hide_quietly): shown the same way
+        # ours hidden while full screen (or minimized by the Overview taking the focus). Games and SDL apps in exclusive
+        # full screen minimize themselves on losing the focus, some even while hidden (showing themselves minimized); a
+        # DirectX game in exclusive full screen leaves it then (showing itself as a window): one its app shows while hidden
+        # is hidden again on its desktop (before: adopted on the desktop shown), and shown restored (before: minimized)
+        self._full_hidden: set[int] = set()
+        self._focus_taken = 0  # the full-screen window in front when the Overview took the focus (focus_leaving)
         self._placed_at_start: set[int] = set()  # windows the startup restore placed (places.json): never reopened ones
         self._hidden_at: dict[int, float] = {}  # window -> perf_counter when we last hid it
         self._used_at: dict[int, float] = {}  # window -> time.monotonic() it was last seen in the foreground
@@ -231,8 +279,13 @@ class DesktopManager:
         self._displaced: dict[int, Displaced] = {}
         self._ended = False  # end() ran: no more changes (see end)
         self._start_tick = win.tick_count64()
-        # Auto-Restore Applications (the tray sets it from the setting): after a Windows restart, the
-        # apps that were open start again, once, RELAUNCH_AFTER_MS after the start (_relaunch_apps)
+        # This start restores the last session (the tray: only Windows' start at sign-in with Auto-Restore
+        # Applications On Startup in effect; user's rule): each display gets its desktops back and shows the one it
+        # showed, every window goes back to its desktop and place (the startup grace). Off: every window stays where
+        # it is, one desktop per display (a start by hand, a restart). On here: a manager made by a test or recovery
+        self.restore_at_start = True
+        # Auto-Restore Applications On Startup (the tray sets it): after a Windows restart, the apps that were open
+        # start again, once, RELAUNCH_AFTER_MS after the start (_relaunch_apps)
         self.restore_apps = False
         self._relaunched = False
         # Restore Applications When Displays Return (the tray sets it from the setting): the last record's
@@ -244,15 +297,22 @@ class DesktopManager:
         # apps the startup's relaunch dealt with (started or found running; program path lowercased or
         # packaged app id): never started again when the displays return (closed since: the user's choice)
         self._startup_apps: set[str] = set()
+        # apps a relaunch of this run started or found running (packaged app id, else exe_key): never started again by
+        # another (displays back in the first seconds, before the startup's turn: its start isn't running yet)
+        self._relaunched_keys: set[str] = set()
         # displays at start not the last record's (fewer, more, others): windows of the apps started then
         # that find no place go to the main display's desktop 1 (_send_to_main), in the startup grace
         self._to_main_apps: set[str] = set()
         self._to_main: dict[int, None] = {}
         # packaged app id -> [places waiting, tick of their last change, deadline, starts, name, waiting at
-        # the last start] (_next_app_starts)
+        # the last start, its windows open at the relaunch] (_next_app_starts)
         self._app_starts: dict[str, list] = {}
         # window put back at startup -> [its entry, watched until (tick), its restored position then, re-placements]
         self._settling: dict[int, list] = {}
+        # Load started apps (_start_saved_apps): until this tick, their new windows go to the saved layout's free
+        # places (program path lowercased or packaged app id in _load_keys)
+        self._load_until = 0
+        self._load_keys: set[str] = set()
         self.settle_ms = SETTLE_MS  # Auto-Restore Applications's time (the tray sets it from the settings; 0: off)
         self.app_settle_ms = SETTLE_MS  # its slider's time, on or off (the tray sets it): _next_app_starts
         self.log: Callable[[str], None] = lambda text: None  # (the tray: the console)
@@ -304,8 +364,9 @@ class DesktopManager:
 
     @property
     def _in_restore_grace(self) -> bool:
-        # the startup grace, or the same time after the last record's missing displays came back
-        return self._in_startup_grace or self._win.tick_count64() < self._regrace_until
+        # the startup grace of a start that restores (restore_at_start: Windows' at sign-in), or the same time after
+        # the last record's missing displays came back
+        return (self.restore_at_start and self._in_startup_grace) or self._win.tick_count64() < self._regrace_until
 
     def _device_of_monitor_id(self, mid: str) -> str | None:
         if not mid:
@@ -364,6 +425,31 @@ class DesktopManager:
         self._use_setup(setup_key(self._monitor_ids.values()))
         self._places_signature = None  # (recorded at once, in this setup)
         w = self._win
+        if self.restore_on_return and self._layout.saved()[0] and not self._layout.read_problem():
+            # Restore Applications When Displays Return (user's): the displays changed and the profile in use has a
+            # saved layout for the ones attached now: it is loaded (as Load: its apps start, their windows go
+            # back), instead of the last known places; the last record's displays back: their apps start too
+            resumed = self._places.resume_last_setup()
+            self.log("Restore Applications When Displays Return: the displays changed: loading "
+                     f"{self._layout.profile or 'Default'}'s saved layout for them.")
+            fg = w.get_foreground()
+            self._load()
+            at = self._locate(fg) if fg and w.is_window(fg) and not w.is_hung(fg) else None
+            if at is not None:
+                st, desk = at
+                shown = st.pending_show if st.pending_show >= 0 else st.current
+                if desk != shown:
+                    # Nothing vanishes unasked (as with the last known places below): the window in use stays in view,
+                    # on the desktop its display shows
+                    self._move_window(fg, st.device, shown)
+                    if fg in st.desktops[st.current] and w.get_foreground() != fg:
+                        w.set_foreground(fg)
+            if resumed:
+                # (their windows go back as they open: the same grace as at a start; never an app Load just started)
+                self._regrace_until = w.tick_count64() + STARTUP_GRACE_MS
+                self._places_grace_over = False
+                self._relaunch_apps(resumed)
+            return
         # Restore Applications When Displays Return: the last record's displays are all back (the same
         # ones, by name) after a start without them: its places not taken take windows again (those open
         # now below, new ones in the grace), and their apps start (after the placing below: an app with
@@ -446,18 +532,27 @@ class DesktopManager:
             return
         apps = places.apps_to_restart(only)
         if only is not None:
-            apps = [a for a in apps if (a[2] or a[0].lower()) not in self._startup_apps]
+            apps = [a for a in apps if (a[2] or exe_key(a[0])) not in self._startup_apps]
         else:
-            self._startup_apps = {app or exe.lower() for exe, _, app in apps}
+            self._startup_apps = {app or exe_key(exe) for exe, _, app in apps}
             if places.last_setup and places.last_setup != self._setup:
                 self._to_main_apps = set(self._startup_apps)
+        if self._load_keys and self._win.tick_count64() < self._load_until:
+            # (never one a Load just started: start_app and Popen return before it runs)
+            apps = [a for a in apps if (a[2] or exe_key(a[0])) not in self._load_keys]
         if not apps:
             self.log(f"{what}: nothing to start (no app was open).")
+            return
+        # (an earlier relaunch of this run started it or found it running: its start may not run yet; a packaged app's
+        # other windows come one at a time from there: _next_app_starts)
+        apps = [a for a in apps if (a[2] or exe_key(a[0])) not in self._relaunched_keys]
+        if not apps:
+            self.log(f"{what}: nothing more to start (started already).")
             return
         from .layout import SHARED_HOSTS
         import subprocess
         w = self._win
-        running = w.running_programs()
+        running = {exe_key(p) for p in w.running_programs(self._own_pid)}
         running_apps = w.running_app_ids() if any(app for _, _, app in apps) else set()
         now = w.tick_count64()
         for exe, cmd, app in apps:
@@ -466,22 +561,29 @@ class DesktopManager:
             try:
                 if app:
                     left = self._places.waiting_for(app)
+                    runs = app in running_apps
                     # (one start now; more, one at a time, while places of it wait: _next_app_starts)
-                    s = self._app_starts[app] = [left, now, now + APP_WAIT_MS, 0, name, left]
-                    if app in running_apps:
-                        # (Windows started it again: its windows come first, then the ones still missing)
+                    s = self._app_starts[app] = [left, now, now + APP_WAIT_MS, 0, name, left,
+                                                 self._app_windows(app) if runs else 0]
+                    self._relaunched_keys.add(app)
+                    if runs:
+                        # (Windows started it again: its windows come first, then the ones still missing. Or a process
+                        # of its package without its windows runs (a background, tray or helper one: they have its app
+                        # id too): no window comes, one start of ours after the wait)
                         self.log(f"{what}: {name} already runs.")
                         continue
                     w.start_app(app)
                     s[3] = 1
                 else:
-                    if exe.lower() in running:
+                    if exe_key(exe) in running:
+                        self._relaunched_keys.add(exe_key(exe))
                         self.log(f"{what}: {name} already runs.")
                         continue
                     if os.path.basename(exe).lower() in SHARED_HOSTS or not os.path.isfile(exe):
                         continue
-                    subprocess.Popen(cmd, cwd=os.path.dirname(exe), close_fds=True,
+                    subprocess.Popen(own_command(cmd, exe), cwd=os.path.dirname(exe), close_fds=True,
                                      creationflags=CREATE_NEW_CONSOLE)
+                    self._relaunched_keys.add(exe_key(exe))
                 self.log(f"{what}: started {name}.")
             except (OSError, ValueError) as exc:
                 self._app_starts.pop(app, None)
@@ -509,6 +611,12 @@ class DesktopManager:
                 del self._app_starts[app]
                 self.log(f"Auto-Restore Applications: {s[4]} brought no window: {left} not started.")
                 continue
+            elif self._app_windows(app) > s[6]:
+                # (it ran at the relaunch, our start waited) a window of it opened since that took no place (another
+                # class, ...): the app's own, never one more of ours next to it
+                del self._app_starts[app]
+                self.log(f"Auto-Restore Applications: {s[4]} opened a window itself: not started.")
+                continue
             try:
                 self._win.start_app(app)
             except (OSError, ValueError) as exc:
@@ -530,13 +638,15 @@ class DesktopManager:
             return  # (every grace sync without a new window: no matching over the saved places)
         hiding = self._pass_hide_context()
         pairs = list(store.assign(todo))
-        if store is self._places:
-            self._placed_at_start.update(h for h, _ in pairs)  # (their places are the startup restore's: _reopen leaves them)
+        # (their places are the startup restore's or Load's: _reopen leaves them, never moving a window of an app Load
+        # started to its closed window's place; only new windows: _reopen sees only those)
+        self._placed_at_start.update(h for h, _ in pairs if store is self._places or h not in self._instances.open)
         self._journal_pass(hiding, [h for h, e in pairs
                                     if self._goes_hidden(e, self._monitors.get(self._device_of_monitor_id(e.Display)))])
         for h, entry in pairs:
             self._place_entry(h, entry, hiding)
-        if store is self._places and self.settle_ms > 0 and self._in_restore_grace:
+        if self.settle_ms > 0 and (self._in_restore_grace if store is self._places
+                                   else self._win.tick_count64() < self._load_until):
             until = self._win.tick_count64() + self.settle_ms
             for h, entry in pairs:
                 if self._locate(h) is not None:
@@ -616,7 +726,8 @@ class DesktopManager:
             return
         for h in list(self._to_main):
             del self._to_main[h]
-            if w.is_window(h) and not w.is_hung(h) and self._locate(h) is not None                     and self._locate(h) != (self._monitors[main], 0):
+            if w.is_window(h) and not w.is_hung(h) and self._locate(h) is not None \
+                    and self._locate(h) != (self._monitors[main], 0):
                 self._move_window(h, main, 0)
 
     def _normal_rect(self, h: int, whole: bool = False) -> tuple | None:
@@ -731,13 +842,16 @@ class DesktopManager:
         st.desktops[index][h] = None
         if index != st.current:
             self._try_hide(h, hiding.get())  # hidden first, then moved hidden: never shown on the way
-        WindowLayout.apply(h, entry, st.device, w, self._layout.resizes(entry))
+        # (a full-screen window stays full screen: onto its saved monitor, covering it; never placed as a window)
+        full = self._cover_monitor(h, st.device)
+        if not full:
+            WindowLayout.apply(h, entry, st.device, w, self._layout.resizes(entry))
         if moving:
             # its floating windows (palettes; hidden with it if its desktop is not shown) go too
             for c in dict.fromkeys(floating + list(self._floating_hidden.get(h, ()))):
                 if w.monitor_device_of_window(c) == before:
                     self._reposition_one(c, before, st.device)
-        if not w.is_window_visible(h):
+        if not full and not w.is_window_visible(h):
             # Moved hidden (only its restored position): its saved state is applied when it is shown,
             # by a placement, so a maximized window maximizes on the monitor it was placed on
             self._show_later[h] = SHOW_LATER.get(entry.ShowCmd, N.SW_SHOWNOACTIVATE)
@@ -745,9 +859,81 @@ class DesktopManager:
             # A placement never moves the frame of a window maximized already, hidden or shown (checked):
             # it stayed maximized on its monitor, and a shown one was adopted back there by the next sync
             self._frame_onto(h, st.device)
+        elif not full:
+            self._keep_on(h, st.device)
         if index == st.current:
             self._show_if_ours(h)
         return True
+
+    def _full_screen(self, h: int, extra=()):
+        # A full-screen window (no title bar, not maximized, its frame a whole monitor within FULL_SCREEN_SLACK: a
+        # browser's F11, a video, a game in a borderless window): (its frame, that monitor's screen); None for any
+        # other window. In the window's own coordinates: called inside in_window_dpi_context. `extra`: screens
+        # no longer attached to look at too
+        w = self._win
+        if w.is_zoomed(h) or w.is_iconic(h) or (w.get_style(h) & N.WS_CAPTION) == N.WS_CAPTION:
+            return None
+        frame = w.get_window_rect(h)
+        if frame is None:
+            return None
+        for s in (*w.screens(), *extra):
+            if all(abs(a - b) <= FULL_SCREEN_SLACK for a, b in zip(frame, s.bounds)):
+                return frame, s
+        return None
+
+    def _is_full_screen(self, h: int) -> bool:
+        # _full_screen, cheap for the usual window (a title bar: no DPI context switch)
+        w = self._win
+        if (w.get_style(h) & N.WS_CAPTION) == N.WS_CAPTION:
+            return False
+        with w.in_window_dpi_context(h):
+            return self._full_screen(h) is not None
+
+    def _cover(self, h: int, frame, src, dst, flags: int = 0) -> None:
+        # A full-screen window's frame from monitor rectangle src onto dst: it covers dst, with the same insets (a
+        # browser's missing last row), whatever the two monitors' sizes
+        dl, dt = dst[0] + frame[0] - src[0], dst[1] + frame[1] - src[1]
+        dr, db = dst[2] + frame[2] - src[2], dst[3] + frame[3] - src[3]
+        self._win.set_window_pos(h, dl, dt, dr - dl, db - dt, N.SWP_NOZORDER | N.SWP_NOACTIVATE | flags)
+
+    def _cover_monitor(self, h: int, device: str, flags: int = 0) -> bool:
+        # A full-screen window (_full_screen) onto monitor `device`, covering it, when it covers another one. Returns
+        # whether it is one (as a window it would keep the size of the monitor it covered, placed at a window's spot)
+        w = self._win
+        with w.in_window_dpi_context(h):
+            fs = self._full_screen(h)
+            if fs is None:
+                return False
+            if fs[1].device != device:
+                dst = next((s for s in w.screens() if s.device == device), None)
+                if dst is not None:
+                    self._cover(h, fs[0], fs[1].bounds, dst.bounds, flags)
+        return True
+
+    def _keep_on(self, h: int, device: str) -> None:
+        # A window placed on a display that hangs over onto another so far that Windows counts it there (grown on a
+        # bigger display; or an app keeping its pixel size from a display of a higher scale): moved into the display's
+        # work area as far as it fits, its size kept (never resized), so it is on that display (else the next sync
+        # adopted it on the other one)
+        w = self._win
+        if w.is_iconic(h) or w.monitor_device_of_window(h) == device:
+            return
+        with w.in_window_dpi_context(h):
+            scr = {s.device: s for s in w.screens()}
+            dst, wp = scr.get(device), w.get_placement(h)
+            if dst is None or wp is None:
+                return
+            dx, dy = self._workspace_shift(h, scr.values())  # placement -> screen coordinates (and back)
+            l, t, r, b = self._shift(wp.rcNormalPosition.tup(), dx, dy)
+            dl, dt, dr, db = dst.work
+            x = min(max(l, dl), max(dl, dr - (r - l)))
+            y = min(max(t, dt), max(dt, db - (b - t)))
+            if (x, y) == (l, t):
+                return
+            wp.rcNormalPosition = N.RECT(*self._shift((x, y, x + r - l, y + b - t), -dx, -dy))
+            wp.flags = 0
+            wp.showCmd = N.SW_SHOWNOACTIVATE if w.is_window_visible(h) else N.SW_HIDE
+            w.set_placement(h, wp)
 
     def _unregister(self, h: int) -> str | None:
         # Removes a window from every desktop of every monitor. Returns the device it was on.
@@ -765,15 +951,18 @@ class DesktopManager:
             return  # (every sync: nothing to do, nothing to make)
         w = self._win
         hiding = self._pass_hide_context()
+        # (only those that go back now: one waiting for its setup is never hidden, and journaling it rewrote the
+        # journal every sync)
         self._journal_pass(hiding, [h for h, d in self._displaced.items()
-                                    if w.is_window(h) and not w.is_hung(h) and self._goes_hidden(
-            d.entry, self._monitors.get(self._device_of_monitor_id(d.entry.Display)))])
+                                    if w.is_window(h) and not w.is_hung(h) and self._setup_back(d.entry)
+                                    and self._goes_hidden(d.entry, self._monitors.get(
+                                        self._device_of_monitor_id(d.entry.Display)))])
         for h, d in list(self._displaced.items()):
             if not w.is_window(h):
                 self._displaced.pop(h, None)  # closed while waiting: free its entry
                 self._layout.unbind(h)
                 continue
-            dev = self._device_of_monitor_id(d.entry.Display)
+            dev = self._device_of_monitor_id(d.entry.Display) if self._setup_back(d.entry) else None
             origin = self._monitors.get(dev) if dev is not None else None
             if origin is not None:
                 if self._place_at(h, d.entry, origin, hiding):
@@ -789,6 +978,17 @@ class DesktopManager:
                 continue
             if at[0].device != d.device or at[1] != d.desktop or r != d.rect:
                 self._displaced.pop(h, None)  # moved by the user: not moved back later
+
+    def _setup_back(self, entry: Entry) -> bool:
+        # A displaced window's display is really back. Identical displays (one model; a remote session's are alike too) are
+        # told apart by position ("<name> (3)"): with one of them gone the others' numbers shift and the gone
+        # one's name is another monitor's, so a display of such a group of its entry's setup counts as back only with
+        # every display of that group attached (and no more of them); a display with a name of its own: by name
+        group = [n for n in entry.Setup if _base_name(n) == _base_name(entry.Display)] if entry.Setup else ()
+        if len(group) < 2:
+            return True
+        now = [n for n in self._monitor_ids.values() if _base_name(n) == _base_name(entry.Display)]
+        return sorted(now) == sorted(group)
 
     def _remember_shown(self, st: MonitorState) -> None:
         # Remembers the desktop the monitor shows now (showing.json), so DisplayDesktop goes back
@@ -822,6 +1022,14 @@ class DesktopManager:
         if self._ended:
             return 0
         self.sync()
+        count = self._layout.save(*self._places_now())
+        if count >= 0:
+            self._saved_shown()
+        return count
+
+    def _places_now(self) -> tuple:
+        # What Save (and Add Profile) keeps: (where every window is, the desktop each display shows, each
+        # display's work area, the main display's work-area top-left)
         w = self._win
         windows: list[Place] = []
         showing: dict[str, int] = {}
@@ -841,30 +1049,93 @@ class DesktopManager:
             if work and work != (0, 0, 0, 0):
                 works[mid] = tuple(work)
         main = next((s for s in w.screens() if s.primary), None)
-        count = self._layout.save(windows, showing, works, (main.work[0], main.work[1]) if main is not None else (0, 0))
+        return windows, showing, works, (main.work[0], main.work[1]) if main is not None else (0, 0)
+
+    def _saved_shown(self) -> None:
+        for st in self._monitors.values():
+            if self._monitor_ids.get(st.device):
+                st.pending_show = -1  # what is shown now is what the user chose to save
+
+    # ---- profiles (the tray menu's profile submenu: saves of their own; layout.py)
+
+    @property
+    def profile(self) -> str:
+        # the profile in use ("": the default one, shown as "Default")
+        return self._layout.profile
+
+    def profile_names(self) -> list[str]:
+        # every profile but the default one, in the order made
+        return self._layout.profile_names()
+
+    def profiles_problem(self) -> int:
+        # Before Add Profile asks a name: 0, or why the saves can't be read now (layout.read_problem's codes)
+        return -1 if self._ended else self._layout.read_problem()
+
+    def select_profile(self, name: str, start_apps: bool = True) -> int:
+        # A profile clicked in the submenu ("": the default one) becomes the one in use and is loaded (as Load;
+        # start_apps: Load's Auto-Restore Applications). Returns how many windows it saved for the displays attached
+        # now, or (< 0) why not (layout's codes)
+        if self._ended:
+            return -1
+        result = self._layout.use_profile(name)
+        if result < 0:
+            return result
+        result = self.load_desktops(start_apps)
+        return result if result < 0 else len(self._layout.saved()[0])
+
+    def create_profile(self, name: str) -> int:
+        # Add Profile: a new profile holding where every window is now (as Save), the one in use from now on.
+        # Returns the number of windows saved, or (< 0) why not (layout's codes)
+        if self._ended:
+            return -1
+        self.sync()
+        count = self._layout.create_profile(name, *self._places_now())
         if count >= 0:
-            for st in self._monitors.values():
-                if self._monitor_ids.get(st.device):
-                    st.pending_show = -1  # what is shown now is what the user chose to save
+            self._saved_shown()
         return count
 
-    def saved_setups(self) -> list[tuple]:
-        # Tray "Edit"'s Layout list: the displays attached now first, then every other saved display setup
-        now = self._layout.current_setup
-        return [now] + [s for s in self._layout.setups() if s != now]
+    def delete_profile(self, name: str) -> int:
+        # A profile's delete glyph: 0, or (< 0) why not (layout's codes). The one in use: the default profile is used
+        # from then on (nothing is loaded)
+        return -1 if self._ended else self._layout.delete_profile(name)
 
-    def saved_layout(self, setup: tuple | None = None):
+    def saved_setups(self, profile: str | None = None) -> list[tuple]:
+        # Tray "Edit"'s Layout list of a profile (None: the one in use): the displays attached now first (the
+        # profile in use's always; another's when it has a save of them), then every other saved display setup
+        now = self._layout.current_setup
+        own = self._layout.profile_setups(profile)
+        first = [now] if profile is None or profile == self._layout.profile or now in own else []
+        return first + [s for s in own if s != now]
+
+    @property
+    def attached_setup(self) -> tuple:
+        # the display setup attached now (Edit: "(attached now)")
+        return self._layout.current_setup
+
+    def saved_profiles(self) -> list[tuple[str, list[tuple]]]:
+        # Edit's pulldown (user's: every layout of every profile): (profile, its layouts) for Default ("") first,
+        # then the other profiles A-Z (numbers by value), as the tray's profile submenu orders them
+        import re
+        names = sorted(self._layout.profile_names(), key=lambda n: (
+            [int(p) if i % 2 else p for i, p in enumerate(re.split(r"(\d+)", n.casefold()))], n))
+        return [(p, self.saved_setups(p)) for p in [""] + names]
+
+    def saved_layout(self, setup: tuple | None = None, profile: str | None = None):
         # Tray "Edit": the saved desktops of a display setup (None: the displays attached now), as
-        # SavedSetup, or (int < 0) why they can't be read now (layout.read_problem's codes)
+        # SavedSetup, or (int < 0) why they can't be read now (layout.read_problem's codes); of `profile` (None: the
+        # one in use)
         if self._ended:
             return -1
         self.sync()
         problem = self._layout.read_problem()
         if problem:
             return problem
+        # ("": the default profile, never in profile_names())
+        if profile and profile != self._layout.profile and profile not in self._layout.profile_names():
+            return NO_PROFILE
         now = self._layout.current_setup
         if setup is not None and setup != now:
-            return self._saved_elsewhere(setup)
+            return self._saved_elsewhere(setup, profile)
         w = self._win
         monitors = []
         for ordinal, st in enumerate(self._ordered_monitors(), start=1):
@@ -873,16 +1144,16 @@ class DesktopManager:
             if work and work != (0, 0, 0, 0):
                 monitors.append(SavedMonitor(st.device, ordinal, name, tuple(work)))
         main = next((s for s in w.screens() if s.primary), None)
-        entries, showing = self._layout.saved(now)
+        entries, showing = self._layout.saved(now, profile)
         return SavedSetup(monitors, (main.work[0], main.work[1]) if main is not None else (0, 0),
-                          entries, showing, now, True)
+                          entries, showing, now, True, profile)
 
-    def _saved_elsewhere(self, setup: tuple) -> SavedSetup:
+    def _saved_elsewhere(self, setup: tuple, profile: str | None = None) -> SavedSetup:
         # A saved display setup that isn't attached: its displays where they were when saved (the save's
         # "Work"; saved before 1.2.1: guessed from its windows, an attached display of the same name
-        # giving its size), in screen order; devices SAVED_DEVICE + name
-        entries, showing = self._layout.saved(setup)
-        stored = self._layout.work_of(setup)
+        # giving its size), in screen order; devices SAVED_DEVICE + name; of `profile` (None: the one in use)
+        entries, showing = self._layout.saved(setup, profile)
+        stored = self._layout.work_of(setup, profile)
         rects, shift = (dict(stored[0]), stored[1]) if stored else ({}, (0, 0))
         attached = {self._monitor_ids.get(d): d for d in self._monitors}
         right = max([r[2] for r in rects.values()] + [0])
@@ -905,14 +1176,22 @@ class DesktopManager:
             right = max(right, l + cw)
         order = sorted(rects.items(), key=lambda kv: (kv[1][0], kv[1][1]))
         monitors = [SavedMonitor(SAVED_DEVICE + name, i, name, rect) for i, (name, rect) in enumerate(order, start=1)]
-        return SavedSetup(monitors, shift, entries, showing, setup, False)
+        return SavedSetup(monitors, shift, entries, showing, setup, False, profile)
 
-    def write_saved(self, fields: dict, showing: dict[str, int], removed=(), setup: tuple | None = None) -> int:
-        # Tray "Edit": writes the edited saved desktops of a display setup (None: the one in use;
-        # layout.WindowLayout.write_edit)
+    def write_saved(self, fields: dict, showing: dict[str, int], removed=(), setup: tuple | None = None,
+                    profile: str | None = None) -> int:
+        # Tray "Edit": writes the edited saved desktops of a display setup (None: the one in use; of `profile`,
+        # None: the one in use; layout.WindowLayout.write_edit)
         if self._ended:
             return -1
-        return self._layout.write_edit(fields, showing, removed, setup)
+        return self._layout.write_edit(fields, showing, removed, setup, profile)
+
+    def delete_layout(self, setup: tuple, profile: str | None = None) -> int:
+        # Edit's pulldown, a layout's bin (asked first there): that display setup's save deleted from a profile's
+        # (layout.WindowLayout.delete_layout): 0, or (< 0) why not
+        if self._ended:
+            return -1
+        return self._layout.delete_layout(setup, profile)
 
     def resize_apps(self) -> frozenset:
         # Tray "Edit"'s Allow Resize: the apps (layout.resize_key) put back in their saved size too
@@ -1478,10 +1757,13 @@ class DesktopManager:
         # A full-screen window holding a display mode of its own: hidden quietly (no WM_SHOWWINDOW), so its
         # app doesn't change the mode back and forth (native.holds_display_mode); shown quietly again
         quiet = w.holds_display_mode(h)
+        full = h == self._focus_taken or self._is_full_screen(h)
         if not (w.hide_quietly(h) if quiet else w.show_window(h, N.SW_HIDE)):
             return False
         if quiet:
             self._quiet.add(h)
+        if full:
+            self._full_hidden.add(h)
         self._hidden[h] = None
         self._hidden_at[h] = time.perf_counter()
 
@@ -1506,8 +1788,12 @@ class DesktopManager:
         later = self._show_later.pop(h, None)  # (a state it was placed in while hidden)
         quiet = h in self._quiet
         self._quiet.discard(h)
+        unminimize = h in self._full_hidden
+        self._full_hidden.discard(h)
         if w.is_window(h) and not w.is_window_visible(h):
             hung = w.is_hung(h)  # (decided once: a hung window's show is async, it comes later)
+            if unminimize and later is None and w.is_iconic(h):
+                later = N.SW_SHOWNOACTIVATE  # (full screen, minimized itself since: shown restored, full screen again)
             if quiet and later is None:
                 try:
                     w.show_quietly(h)  # (hidden quietly: shown the same way; the plain show below if not)
@@ -1652,7 +1938,9 @@ class DesktopManager:
             return False
         if w.get_pid(h) == self._own_pid:
             return False
-        if w.title_length(h) == 0:
+        # Untitled: only an app window that asks for its taskbar button (WS_EX_APPWINDOW: WPF apps, a browser among them,
+        # leave the title empty); never a Store app's frame before its title (its title is its app)
+        if w.title_length(h) == 0 and (not ex & 0x40000 or w.get_class(h) == N.FRAME_CLASS):
             return False
         if w.is_cloaked(h):
             return False
@@ -1666,8 +1954,24 @@ class DesktopManager:
         if a == h or not w.is_window_visible(a):
             return True
         ex = w.get_exstyle(a)
-        return ((ex & 0x80 and not ex & 0x40000) or not w.title_length(a) or w.is_cloaked(a)
+        return ((ex & 0x80 and not ex & 0x40000) or not (w.title_length(a) or ex & 0x40000) or w.is_cloaked(a)
                 or w.get_class(a) in CLASS_BLACKLIST or w.get_root(a) != a)
+
+    def _app_windows(self, app: str) -> int:
+        # How many windows of packaged app `app` are open: on our desktops (shown or hidden by us), or visible and
+        # eligible, not adopted yet (an untitled app window too, a place taken or not)
+        w = self._win
+        managed = {h for m in self._monitors.values() for s in m.desktops for h in s}
+        of = self._places._app_of
+        count = sum(1 for h in managed if of(h) == app)
+        return count + sum(1 for h in w.enum_windows() if h not in managed and w.is_window_visible(h)
+                           and self._eligible_shown(h) and of(h) == app)
+
+    def _of_apps(self, h: int, keys) -> bool:
+        # The window is of one of the apps a start dealt with (keys: packaged app ids, else exe_key of programs)
+        places = self._places
+        app = places._app_of(h)
+        return bool(app and app in keys) or exe_key(places._exe_of(h)) in keys
 
     # ------------------------------------------------------------ numbering
 
@@ -1732,13 +2036,16 @@ class DesktopManager:
                 st = MonitorState(dev)
                 st.path = self._monitor_paths.get(dev, "")
                 if first:
-                    name = self._monitor_ids.get(dev, "")
-                    for _ in range(min(self._places.desktop_count(name), MAX_DESKTOPS_PER_MONITOR) - 1):
-                        self._add_desktop(st)
-                    shown = self._last_shown.get(name)
-                    if shown is not None and shown > 0:
-                        st.pending_show = min(shown, MAX_DESKTOPS_PER_MONITOR - 1)
-                        st.pending_until = w.tick_count64() + STARTUP_GRACE_MS
+                    # (a start by hand: one desktop each, and nothing applied later either: _apply_setup on the first
+                    # sync's displays put every window back at the last session's places 2 s after the start)
+                    if self.restore_at_start:
+                        name = self._monitor_ids.get(dev, "")
+                        for _ in range(min(self._places.desktop_count(name), MAX_DESKTOPS_PER_MONITOR) - 1):
+                            self._add_desktop(st)
+                        shown = self._last_shown.get(name)
+                        if shown is not None and shown > 0:
+                            st.pending_show = min(shown, MAX_DESKTOPS_PER_MONITOR - 1)
+                            st.pending_until = w.tick_count64() + STARTUP_GRACE_MS
                 else:
                     self._setup_due, self._setup_changed_at = True, tick
                 self._monitors[dev] = st
@@ -1756,7 +2063,7 @@ class DesktopManager:
                         self._displaced[h] = Displaced(entry)
                     floating = list(self._floating_hidden.get(h, ()))  # (shown with it)
                     self._show_if_ours(h)
-                    self._move_to_main_display(h, gone.work, screens)
+                    self._move_to_main_display(h, gone.work, screens, gone.bounds)
                     for c in floating:  # its palettes go with it
                         self._move_to_main_display(c, gone.work, screens)
         if self._ids_read_at == tick:
@@ -1765,7 +2072,8 @@ class DesktopManager:
             self._layout.use_setup(setup_key(self._monitor_ids.values()), self._monitor_ids)
         for scr in screens:
             if scr.device in self._monitors:
-                self._monitors[scr.device].work = scr.work
+                st = self._monitors[scr.device]
+                st.work, st.bounds = scr.work, scr.bounds
 
         # Drop closed windows, and windows that are invisible although we did not hide them
         # (the app hid them itself, e.g. "close to tray"); they must not be re-shown later.
@@ -1789,7 +2097,7 @@ class DesktopManager:
         # Each app's windows take its places by count (first to first); one with no place left stays
         # where Windows opened it. Later, a window takes the place of a closed one of its app (_reopen).
         top_level = w.enum_windows()
-        if self._places.take_late_read() and self._in_startup_grace:
+        if self._places.take_late_read() and self._in_startup_grace and self.restore_at_start:
             # places.json could not be read at start and is read now: what a start does with it is
             # done now (the monitors' desktops back, the windows adopted meanwhile to their places)
             for dev, st in self._monitors.items():
@@ -1801,7 +2109,7 @@ class DesktopManager:
             for h in adopted:
                 self._places.unbind(h)  # (bound to this run's records of where they were adopted)
             self._restore(adopted, self._places)
-        if self._last_shown.take_late_read() and self._in_startup_grace:
+        if self._last_shown.take_late_read() and self._in_startup_grace and self.restore_at_start:
             # showing.json read late: each monitor goes back to the desktop it showed, as at a start
             for dev, st in self._monitors.items():
                 shown = self._last_shown.get(self._monitor_ids.get(dev, ""))
@@ -1814,12 +2122,24 @@ class DesktopManager:
             bound, displaced = self._places.is_bound, self._displaced
             fresh = [h for h in filter(vis, top_level) if h not in managed and h not in displaced
                      and not bound(h) and eligible(h)]
+            if self._load_keys and w.tick_count64() < self._load_until:
+                # (an app Load started: its windows take its save's places, below, never the last session's)
+                fresh = [h for h in fresh if not self._of_apps(h, self._load_keys)]
             self._restore(fresh, self._places)
             if self._to_main_apps and self._in_startup_grace:
                 # (displays not the last record's: a window of an app started then with no place here)
-                places = self._places
-                self._to_main.update((h, None) for h in fresh if not bound(h)
-                                     and (places._app_of(h) or places._exe_of(h).lower()) in self._to_main_apps)
+                self._to_main.update((h, None) for h in fresh if not bound(h) and self._of_apps(h, self._to_main_apps))
+        if self._load_keys:
+            if w.tick_count64() < self._load_until:
+                # (apps Load started: their windows go to the saved layout's free places as they open)
+                managed = {h for m in self._monitors.values() for s in m.desktops for h in s}
+                layout = self._layout
+                mine = [h for h in filter(vis, top_level) if h not in managed and h not in self._displaced
+                        and not layout.is_bound(h) and eligible(h) and self._of_apps(h, self._load_keys)]
+                if mine:
+                    self._restore(mine, layout)
+            else:
+                self._load_keys = set()
         if self._settling:
             self._resettle()  # (before adoption below: a window its app showed on another desktop is put back, not adopted)
 
@@ -1843,6 +2163,8 @@ class DesktopManager:
                     continue
             elif not eligible(h):
                 continue
+            elif h in self._full_hidden and h in self._hidden and self._hide_again(h):
+                continue  # (its app showed it while hidden, minimized or as a window: it stays on its desktop)
             else:
                 dev = device_of(h)
             st = monitors.get(dev) if dev is not None else None
@@ -1877,6 +2199,8 @@ class DesktopManager:
             del self._show_later[h]
         if self._quiet:
             self._quiet.intersection_update(self._hidden)
+        if self._full_hidden:
+            self._full_hidden.intersection_update(self._hidden)
 
         if self._setup_due and w.tick_count64() - self._setup_changed_at >= SETUP_SETTLE_MS:
             self._apply_setup()
@@ -1927,7 +2251,8 @@ class DesktopManager:
                 windows = []
                 for h in s:
                     if w.is_window(h):
-                        t = w.get_title(h)
+                        # (untitled: its program's name)
+                        t = w.get_title(h) or os.path.splitext(os.path.basename(self._layout._exe_of(h)))[0]
                         windows.append(WindowEntry(h, t if t else w.get_class(h)))
                 desktops.append(DesktopEntry(i, number, i == st.current, windows))
             result.append(MonitorEntry(st.device, ordinal, desktops, self._monitor_ids.get(st.device, "")))
@@ -1991,7 +2316,9 @@ class DesktopManager:
         if self._ended:
             return  # the app ended during the event (an error in the animation): nothing is hidden
 
-        st.last_active[st.current] = w.get_foreground()
+        fg = w.get_foreground()
+        if fg in st.desktops[st.current]:
+            st.last_active[st.current] = fg  # (never DisplayDesktop's Overview, nor a window elsewhere)
         top_level = w.enum_windows()  # one scan for both
         ctx = _HideContext(self._floating_window_map(top_level))
         order = self._order_for_capture(st.desktops[st.current], st.last_active[st.current], top_level)
@@ -2052,6 +2379,46 @@ class DesktopManager:
             return
         self.sync()
         self._move_window(h, dst_device, dst_local)
+        dst = self._monitors.get(dst_device)
+        if dst is not None and 0 <= dst_local < len(dst.desktops) and h in dst.desktops[dst_local]:
+            dst.last_active[dst_local] = h  # (switching there brings it to the front: a full-screen one is in view)
+
+    def focus_leaving(self) -> None:
+        # The Overview is taking the focus. The window in front is its desktop's last active one; a full-screen one may
+        # minimize itself (games, SDL apps in exclusive full screen): un-minimized when shown again or at focus_back
+        if self._ended:
+            return
+        w = self._win
+        h = w.get_foreground()
+        place = self._locate(h) if h else None
+        if place is None:
+            return
+        place[0].last_active[place[1]] = h
+        if w.is_window_visible(h) and self._is_full_screen(h):
+            self._focus_taken = h
+
+    def focus_minimized(self) -> bool:
+        # The full-screen window in front when the Overview took the focus has minimized itself since
+        h = self._focus_taken
+        return bool(h) and self._win.is_iconic(h)
+
+    def focus_back(self, restore: bool) -> None:
+        # The Overview closed. restore: with the focus still its own (Esc, the desktop shown clicked), not taken by a
+        # click elsewhere: the full-screen window that minimized itself when it opened, still on a shown desktop, is
+        # restored and focused. Hidden meanwhile (moved, or its desktop left): un-minimized when shown (_full_hidden)
+        h, self._focus_taken = self._focus_taken, 0
+        w = self._win
+        if restore and h and not self._ended and h not in self._hidden and w.is_window(h) \
+                and w.is_window_visible(h) and w.is_iconic(h) and not w.is_hung(h):
+            w.show_window_safe(h, N.SW_RESTORE)
+            w.set_foreground(h)
+
+    def _hide_again(self, h: int) -> bool:
+        # A full-screen window of ours its app showed while hidden (on losing the focus: minimized, or out of exclusive full
+        # screen as a window): hidden again on its desktop, un-minimized when shown. False: it stays shown
+        w = self._win
+        w.show_window(h, N.SW_HIDE)
+        return not w.is_window_visible(h)
 
     def _move_window(self, h: int, dst_device: str, dst_local: int) -> None:
         # move_window_to_desktop without its sync (also called from inside one)
@@ -2170,7 +2537,7 @@ class DesktopManager:
         self._persist_hidden()
         self._remember_shown(st)
 
-    def _move_to_main_display(self, h: int, from_work, screens) -> None:
+    def _move_to_main_display(self, h: int, from_work, screens, from_bounds=None) -> None:
         # A window of an unplugged display: onto the main display, at the same relative position
         # (same size), in the same state (normal, maximized, minimized). Done through the
         # window placement, so a minimized window also comes back on the main display. Windows that
@@ -2187,6 +2554,15 @@ class DesktopManager:
             main = next((s for s in local if s.device == main_px.device), None) or N.pick_screen(local)
             wp = w.get_placement(h)
             if main is None or wp is None:
+                return
+            # A full-screen window covers the main display (from_bounds: the gone monitor's rectangle)
+            gone = (N.Screen("", b, b, False, 0) for b in
+                    ([self._to_window_units(from_bounds, main_px.bounds, main.bounds)]
+                     if from_bounds and from_bounds[2] > from_bounds[0] else []))
+            fs = self._full_screen(h, tuple(gone))
+            if fs is not None:
+                if fs[1].device != main.device:
+                    self._cover(h, fs[0], fs[1].bounds, main.bounds)
                 return
             dx, dy = self._workspace_shift(h, local)  # placement -> screen coordinates (and back below)
             l, t, r, b = self._shift(wp.rcNormalPosition.tup(), dx, dy)
@@ -2294,6 +2670,8 @@ class DesktopManager:
         w = self._win
         if not w.is_window(h):
             return
+        if self._cover_monitor(h, dst_device, N.SWP_ASYNCWINDOWPOS if w.is_hung(h) else 0):
+            return  # (full screen: it covers the target monitor, whatever its size)
         if w.is_hung(h):
             scr = {s.device: s for s in w.screens()}
             src, dst, r = scr.get(src_device), scr.get(dst_device), w.get_window_rect(h)
@@ -2356,9 +2734,10 @@ class DesktopManager:
 
     def clear_desktops(self, every_setup: bool = False) -> None:
         # Tray "Clear Desktops": shows every window we hid, merges each monitor's desktops into one,
-        # and forgets the saved desktops of the displays attached now (other display setups' saves are
+        # and forgets the saved desktops of the displays attached now in the profile in use (other saves are
         # kept; places and shown desktops are per setup too: this setup's are recorded anew).
-        # `every_setup` (Clear All): every display setup's save, places, desktops and shown desktops too.
+        # `every_setup` (Clear All): every display setup's save, places, desktops and shown desktops too, and
+        # every profile.
         if self._ended:
             return
         children = {c for m, cs in self._floating_hidden.items() if m in self._hidden for c in cs}
@@ -2384,18 +2763,27 @@ class DesktopManager:
             self._places_signature = None  # (recorded and written at once)
         self.sync()  # also removes the crash journal
 
-    def load_desktops(self) -> int:
+    def load_desktops(self, start_apps: bool = True) -> int:
         # Tray "Load": re-applies the saved desktops now. Nothing is forgotten, and the
-        # last shown desktops (showing.json) are not changed. Returns 0, or (nothing done) the
-        # layout.WindowLayout.read_problem() code while the save can't be read.
+        # last shown desktops (showing.json) are not changed. start_apps: Load's Auto-Restore Applications checkbox
+        # (user's): the saved apps that don't run start too (_start_saved_apps); off: only the open windows go back.
+        # Returns 0, or (nothing done) the layout.WindowLayout.read_problem() code while the save can't be read.
         if self._ended:
             return 0
         problem = self._layout.read_problem()
         if problem:
             return problem
         self.sync()
+        self._load(start_apps)
+        self.sync()  # honors pending_show, persists
+        return 0
+
+    def _load(self, start_apps: bool = True) -> None:
+        # Load's work, inside a sync (load_desktops; displays changed: _apply_setup): every open window to its saved
+        # desktop and place (by count; Allow Resize: its saved size too), each display to the desktop it showed
+        # when saved, then (start_apps) the saved apps with no window open start (_start_saved_apps)
         self._layout.unbind_all()  # reconsider every saved window, wherever it sits now
-        self._displaced.clear()
+        waiting, self._displaced = self._displaced, {}
         now = self._win.tick_count64()
         for st in self._monitors.values():
             st.pending_show = -1
@@ -2414,8 +2802,68 @@ class DesktopManager:
         self._restore([h for h in dict.fromkeys(managed + self._win.enum_windows())
                        if self._win.is_window(h) and (h in on_desktop or self._is_eligible(h))],
                       self._layout)
-        self.sync()  # honors pending_show, persists
-        return 0
+        # Load's placements of open windows are never watched (an earlier placement's watch would put a window back over
+        # Load's place; and only an earlier Load's grace made them watched): only its started apps' windows are
+        self._settling.clear()
+        for h, d in waiting.items():
+            # (a window waiting for its display that the save doesn't place keeps waiting: back when that display is)
+            if h not in self._displaced and not self._layout.is_bound(h) and self._win.is_window(h):
+                self._displaced[h] = d
+        if start_apps:
+            self._start_saved_apps()
+
+    def _start_saved_apps(self) -> None:
+        # Load starts saved apps too and puts their windows on their saved desktops. Each program
+        # of the saved layout (the displays attached, the profile in use) whose places no open window took and that
+        # doesn't run at all starts once: a packaged app by its app id (as the Start menu does), any other program
+        # with its last known command line (DisplayDesktop's window records) else its file alone. Its windows go to
+        # the saved places as they open (LOAD_GRACE_MS; the put-back watch, Layout Restore Delay, too). A program
+        # that runs (one of its windows may just be closed) is not started again; a packaged app only while a window of
+        # it is open (user's: its processes without a window (a tray, helpers, a startup boost: they have its app id too)
+        # open none). Only when Load starts apps (its Auto-Restore Applications checkbox). Never in test mode
+        layout = self._layout
+        entries, _ = layout.saved()
+        taken = {id(e) for e in layout.bound_entries()}
+        free = [e for e in entries if id(e) not in taken]
+        if not free or paths.is_test_mode():
+            return
+        from .layout import SHARED_HOSTS
+        w = self._win
+        running = {exe_key(p) for p in w.running_programs(self._own_pid)}
+        # (a packaged app saved without its id (before Save kept every packaged app's): the id its windows had)
+        apps = {id(e): e.App or (self._places.app_for(e.Exe) if "\\windowsapps\\" in e.Exe.lower() else "")
+                for e in free}
+        # (started a moment ago by a Load or by Auto-Restore Applications, not running yet: never started again)
+        recent = self._load_keys if w.tick_count64() < self._load_until else ()
+        started: set[str] = set()
+        for e in free:
+            app = apps[id(e)]
+            key = app or exe_key(e.Exe)
+            if not e.Exe or key in started:
+                continue
+            started.add(key)
+            if key in recent or (app and app in self._app_starts):
+                continue
+            name = app.split("!")[0].split("_")[0] if app else os.path.basename(e.Exe)
+            try:
+                if app:
+                    if self._app_windows(app):
+                        continue
+                    w.start_app(app)
+                else:
+                    if exe_key(e.Exe) in running or os.path.basename(e.Exe).lower() in SHARED_HOSTS \
+                            or not os.path.isfile(e.Exe):
+                        continue
+                    import subprocess
+                    subprocess.Popen(own_command(self._places.command_for(e.Exe), e.Exe), cwd=os.path.dirname(e.Exe),
+                                     close_fds=True, creationflags=CREATE_NEW_CONSOLE)
+            except (OSError, ValueError) as exc:
+                self.log(f"Load: {name} did not start ({exc}).")
+                continue
+            self._load_keys.add(key)
+            self.log(f"Load: started {name}.")
+        if self._load_keys:
+            self._load_until = w.tick_count64() + LOAD_GRACE_MS
 
     def snapshot(self, defer: bool = False) -> None:
         # One last record of every window's monitor, desktop and position, and of every desktop,
@@ -2611,6 +3059,8 @@ class DesktopManager:
         # last-resort exit runs end() again)
         self._hidden = {h: None for h in not_shown}
         self._quiet.intersection_update(self._hidden)
+        self._full_hidden.intersection_update(self._hidden)
+        self._focus_taken = 0
         self._floating_hidden.clear()
         self._show_later.clear()
         self._persisted.clear()

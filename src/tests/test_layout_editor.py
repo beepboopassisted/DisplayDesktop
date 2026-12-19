@@ -211,9 +211,9 @@ class Model(Base):
         self.win.windows[self.a2].rect = (500, 500, 900, 900)
         self.m.load_desktops()
         self.m.sync()
-        # (by count: the place left goes to the app's first window, the second has none)
-        self.assertEqual(self.win.windows[self.a1].rect, (300, 200, 700, 600), "the place left (its own size)")
-        self.assertEqual(self.win.windows[self.a2].rect, (500, 500, 900, 900), "no place left for the other")
+        # (the windows Save saved are still open: each its own place; the deleted one's window has none and stays)
+        self.assertEqual(self.win.windows[self.a2].rect, (300, 200, 700, 600), "its own saved place")
+        self.assertEqual(self.win.windows[self.a1].rect, (400, 400, 800, 800), "its place deleted: left where it is")
 
     def test_a_delete_that_cant_be_written_keeps_the_window(self):
         md = self.model()
@@ -361,23 +361,189 @@ class Layouts(Base):
             self.assertEqual(ed._mgr.setup, self.one)
             px, py, pw, ph = ed._picker
             self.assertEqual(ed.hit(px + 2, py + 2), ("picker", ed))
-            items = []
-            with mock.patch.object(ED.G, "AppendMenuW", side_effect=lambda m, f, i, t: items.append((f, i, t))), \
-                    mock.patch.object(ED.G, "TrackPopupMenu", return_value=2), \
-                    mock.patch.object(ED.G, "CreatePopupMenu", return_value=1), \
+            items, rows = ed.picker_rows()
+            self.assertEqual([(it.label, it.check, it.trash) if it else None for it in items],
+                             [("Default  (in use)", None, False), ("MON-A  (attached now)", True, True),
+                              ("MON-A + MON-B", False, True)], "the one shown ticked, a bin after each layout")
+            self.assertEqual(rows, [("", None), ("", self.one), ("", self.both)])
+            with mock.patch.object(ED.G, "TrackPopupMenu", return_value=ED.ID_ROW + 2), \
+                    mock.patch.object(ED.TM, "build_menu", return_value=1), \
                     mock.patch.object(ED.G, "DestroyMenu"):
                 ed._clicked("picker", ed)
-            self.assertEqual([t for _, _, t in items], ["MON-A  (attached now)", "MON-A + MON-B"])
-            self.assertEqual(items[0][0] & ED.MF_CHECKED, ED.MF_CHECKED, "the one shown is ticked")
+            self.assertIsNone(ed._menu_painter, "its painter closed with the menu")
             self.assertEqual(ed._mgr.setup, self.both)
-            self.assertIn("Layout:  MON-A + MON-B", ed._picker_text())
+            self.assertIn("Layout:  Default:  MON-A + MON-B", ed._picker_text())
             with mock.patch.object(ed._mgr, "monitors", list(reversed(ed._mgr.monitors))):
-                self.assertIn("Layout:  MON-B + MON-A", ed._picker_text(), "in screen order")
+                self.assertIn("Layout:  Default:  MON-B + MON-A", ed._picker_text(), "in screen order")
             self.assertEqual(sum(len(c.tiles) for c in ed.cards), 3)
             self.assertIn("Monitor 2  —  MON-B", [lb.text.split("  ", 1)[1] for lb in ed.labels
                                                   if lb.text.startswith("\U0001F5A5")])
         finally:
             ED.LayoutEditor.close_open()
+
+
+class EveryProfile(Base):
+    # Edit's pulldown: every profile with its layouts, each with a bin (deleted after a Yes); another profile's layout is
+    # edited in its own save
+    def setUp(self):
+        super().setUp()  # (A + B saved; then A alone: Layouts' setup; not inheriting it: its tests would run here)
+        self.b_screen = self.win.screen_list.pop(1)
+        self.m.sync()
+        self.win.advance(3000)
+        self.m.sync()
+        self.assertEqual(self.m.save_desktops(), 3)
+        self.both, self.one = ("MON-A", "MON-B"), ("MON-A",)
+        self.assertGreater(self.m.create_profile("Work"), 0)  # (Work: A alone, in use)
+        self.m.create_desktop_and_switch(self.win.screen_list[0].device)
+        self.assertEqual(self.m.select_profile(""), 3)  # (Default in use again)
+
+    def open_editor(self):
+        with mock.patch.object(ED.G, "SetForegroundWindow"):
+            self.assertEqual(ED.LayoutEditor.open(self.m), 0)
+        self.addCleanup(ED.LayoutEditor.close_open)
+        return ED.LayoutEditor.current()
+
+    def pick(self, ed, row, trash=False, answer=7):
+        with mock.patch.object(ED.G, "TrackPopupMenu", return_value=ED.ID_ROW + row), \
+                mock.patch.object(ED.TM, "build_menu", return_value=1), mock.patch.object(ED.G, "DestroyMenu"), \
+                mock.patch.object(ED.TM.MenuPainter, "trash_at", return_value=trash), \
+                mock.patch.object(ED.G, "message_box", return_value=answer) as box:
+            ed._clicked("picker", ed)
+        return box
+
+    def profile_setups(self, name) -> list:
+        with open(os.path.join(self.dir, LAYOUT_FILE), encoding="utf-8") as fh:
+            data = json.load(fh)
+        setups = data["Setups"] if not name else next(p["Setups"] for p in data["Profiles"] if p["Name"] == name)
+        return [tuple(s["Displays"]) for s in setups]
+
+    def test_every_profile_with_its_layouts(self):
+        ed = self.open_editor()
+        items, rows = ed.picker_rows()
+        self.assertEqual([(it.label, it.check, it.trash) if it else None for it in items],
+                         [("Default  (in use)", None, False), ("MON-A  (attached now)", True, True),
+                          ("MON-A + MON-B", False, True), None, ("Work", None, True),
+                          ("MON-A  (attached now)", False, True)],
+                         "Default first; a line; Work with a bin (a profile can be deleted), its layouts indented")
+        self.assertEqual(rows, [("", None), ("", self.one), ("", self.both), ("Work", None), ("Work", self.one)])
+
+    def test_another_profile_s_layout_is_edited_in_its_own_save(self):
+        ed = self.open_editor()
+        self.pick(ed, 4)  # (Work's MON-A)
+        md = ed._mgr
+        self.assertEqual((md.profile, md.setup), ("Work", self.one))
+        self.assertIn("Layout:  Work:  MON-A", ed._picker_text())
+        self.assertEqual(self.m.profile, "", "the profile in use stays")
+        md.create_desktop_and_switch(md.monitors[0].device)  # (the "+": Work's save has one desktop)
+        md.move_window_to_desktop(self.key(md, "beta.exe"), md.monitors[0].device, 1)
+        work = self.m._layout.saved(self.one, "Work")[0]
+        beta = next(e for e in work if e.Exe.lower().endswith("beta.exe"))
+        self.assertEqual(beta.Desktop, 1, "Work's save changed")
+        default = self.m._layout.saved(self.one)[0]
+        self.assertEqual(next(e for e in default if e.Exe.lower().endswith("beta.exe")).Desktop, 0, "Default's not")
+        self.assertEqual(self.m.select_profile("Work"), 3)
+        self.assertEqual(next(e for e in self.m._layout.saved()[0] if e.Exe.lower().endswith("beta.exe")).Desktop, 1,
+                         "used by Work's Load")
+
+    def test_the_default_profile_s_layouts_open_while_another_profile_is_in_use(self):
+        # (code review: "" is no name in profile_names(): Default's layouts came back NO_PROFILE)
+        self.assertEqual(self.m.select_profile("Work"), 3)
+        here = self.m.saved_layout(None, "")
+        self.assertNotIsInstance(here, int, "Default's layout of the displays attached now")
+        self.assertEqual((here.profile, here.setup), ("", self.one))
+        elsewhere = self.m.saved_layout(self.both, "")
+        self.assertNotIsInstance(elsewhere, int, "Default's layout of displays not attached")
+        self.assertEqual((elsewhere.profile, elsewhere.setup, elsewhere.attached), ("", self.both, False),
+                         "its profile kept: edits go to Default's save, not Work's")
+
+    def test_deleting_the_profile_in_use_while_default_is_shown_keeps_editing_working(self):
+        # (code review: Default's entries shown were the parsed copy; Default in use now: every edit came back CHANGED)
+        self.assertEqual(self.m.select_profile("Work"), 3)
+        ed = self.open_editor()
+        self.pick(ed, 1)  # (Default's MON-A)
+        self.assertEqual(ed._mgr.profile, "")
+        self.pick(ed, 3, trash=True, answer=6)  # (Work's bin, Yes)
+        self.assertEqual(self.m.profile, "", "Default in use")
+        md = ed._mgr
+        with mock.patch.object(ED.G, "message_box") as box:
+            md.create_desktop_and_switch(md.monitors[0].device)
+            md.move_window_to_desktop(self.key(md, "beta.exe"), md.monitors[0].device, 1)
+        box.assert_not_called()
+        beta = next(e for e in self.m._layout.saved(self.one)[0] if e.Exe.lower().endswith("beta.exe"))
+        self.assertEqual(beta.Desktop, 1, "written to Default's save")
+
+    def test_a_profile_s_row_shows_its_first_layout(self):
+        ed = self.open_editor()
+        self.pick(ed, 3)
+        self.assertEqual((ed._mgr.profile, ed._mgr.setup), ("Work", self.one))
+
+    def test_a_layout_s_bin_deletes_it_after_a_yes(self):
+        ed = self.open_editor()
+        box = self.pick(ed, 2, trash=True, answer=7)  # (No)
+        self.assertIn('Delete the saved layout "MON-A + MON-B" of Default?', box.call_args.args[0])
+        self.assertTrue(box.call_args.args[1] & ED.G.MB_DEFBUTTON2, "No is the default")
+        self.assertIn(self.both, self.profile_setups(""))
+        self.pick(ed, 2, trash=True, answer=ED.G.IDYES)
+        self.assertNotIn(self.both, self.profile_setups(""))
+        self.assertEqual(self.profile_setups("Work"), [self.one], "Work's untouched")
+        self.assertEqual(self.m.saved_setups(), [self.one])
+        _, rows = ed.picker_rows()  # (renumbered: Default has one layout left)
+        self.pick(ed, rows.index(("Work", self.one)), trash=True, answer=ED.G.IDYES)
+        self.assertEqual(self.profile_setups("Work"), [], "another profile's layout deleted in its save")
+        self.assertEqual(self.profile_setups(""), [self.one])
+
+    def test_the_layout_shown_deleted_shows_the_attached_one_in_use(self):
+        ed = self.open_editor()
+        self.pick(ed, 4)  # (Work's MON-A shown)
+        self.pick(ed, 4, trash=True, answer=ED.G.IDYES)
+        self.assertEqual((ed._mgr.profile, ed._mgr.setup), (None, self.one), "the profile in use's, attached")
+
+    def test_a_profile_s_bin_deletes_it_after_a_yes(self):
+        ed = self.open_editor()
+        box = self.pick(ed, 3, trash=True, answer=7)
+        self.assertIn('Delete profile "Work"?', box.call_args.args[0])
+        self.assertNotIn("in use", box.call_args.args[0])
+        self.assertEqual(self.m.profile_names(), ["Work"])
+        self.pick(ed, 3, trash=True, answer=ED.G.IDYES)
+        self.assertEqual(self.m.profile_names(), [])
+        items, _ = ed.picker_rows()
+        self.assertEqual([it.label if it else None for it in items],
+                         ["Default  (in use)", "MON-A  (attached now)", "MON-A + MON-B"])
+
+    def test_the_profile_in_use_deleted_says_so_and_default_is_used(self):
+        self.assertEqual(self.m.select_profile("Work"), 3)
+        ed = self.open_editor()
+        self.assertEqual(ed._shown_profile(), "Work")
+        _, rows = ed.picker_rows()
+        work_row = rows.index(("Work", None))
+        box = self.pick(ed, work_row, trash=True, answer=ED.G.IDYES)
+        self.assertIn('in use: "Default" is used from now on', box.call_args.args[0])
+        self.assertEqual(self.m.profile, "")
+        self.assertEqual(ed._shown_profile(), "", "the editor shows Default's now")
+
+    def test_default_has_no_bin_and_a_failed_delete_is_told(self):
+        ed = self.open_editor()
+        items, _ = ed.picker_rows()
+        self.assertFalse(items[0].trash)
+        with mock.patch.object(LY, "write_json", return_value=False):
+            box = self.pick(ed, 2, trash=True, answer=ED.G.IDYES)
+        self.assertEqual(box.call_args.args[0], ED.L.t("ed.deleteFailed"))
+        self.assertIn(self.both, self.profile_setups(""))
+
+    def test_the_menu_is_drawn_by_the_tray_s_painter(self):
+        ed = self.open_editor()
+        seen = {}
+        with mock.patch.object(ED.G, "TrackPopupMenu", side_effect=lambda *a: seen.setdefault(
+                "painter", ed._menu_painter) and 0), \
+                mock.patch.object(ED.TM, "build_menu", return_value=1), mock.patch.object(ED.G, "DestroyMenu"):
+            ed._clicked("picker", ed)
+        self.assertIsInstance(seen["painter"], ED.TM.MenuPainter, "owner-drawn: bins and ticks")
+        p = mock.Mock()
+        p.measure.return_value = p.draw.return_value = True
+        ed._menu_painter = p
+        self.assertEqual(ed.on_message(ED.TM.WM_DRAWITEM, 0, 5), 1)
+        p.draw.assert_called_once_with(5)
+        ed._menu_painter = None
 
 
 class Tray(unittest.TestCase):

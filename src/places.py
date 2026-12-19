@@ -29,7 +29,7 @@ import time
 from . import native as N
 from . import paths
 from .paths import PLACES_FILE, is_int, write_json
-from .layout import Entry, Place, WindowLayout, read_setups, seed_order, setup_key
+from .layout import Entry, Place, WindowLayout, exe_key, read_setups, seed_order, setup_key
 
 CLOSED_KEEP_S = 30
 HEARTBEAT_S = 60
@@ -237,6 +237,26 @@ class WindowPlaces(WindowLayout):
         # the last session's places not taken yet, of the last record's setup (apps_to_restart)
         setup, pending = self._last_setup or self._setup, self._pending
         return [e for e in self._entries if e.Setup == setup and id(e) in pending]
+
+    def command_for(self, exe: str) -> str:
+        # The last known command line of a program (any recorded window's; "" if none was read): Load starts it so
+        return self._recorded(exe, 0)
+
+    def app_for(self, exe: str) -> str:
+        # The packaged app id a program's recorded windows had ("" if none): Load starts a packaged app saved
+        # without one by it
+        return self._recorded(exe, 2)
+
+    def _recorded(self, exe: str, part: int) -> str:
+        # A part of the first record of a program (exe_key: any version of a packaged app) that has it
+        key = exe_key(exe)
+        cmds = self._cmds
+        for e in self._entries:
+            if exe_key(e.Exe) == key:
+                v = cmds.get(id(e), ("", 0, ""))[part]
+                if v:
+                    return v
+        return ""
 
     def waiting_for(self, app: str) -> int:
         # how many windows of packaged app `app` have a place waiting for them (each window of it that

@@ -20,10 +20,11 @@ from unittest import mock
 from src import update
 from src import strings as L
 
-ZIP = "https://github.com/beepboopassisted/DisplayDesktop/releases/download/1.0.9/DisplayDesktop-1.0.9.zip"
+GH = f"https://github.com/{update.REPO}"  # (the project's page: from the app, never written out here)
+ZIP = f"{GH}/releases/download/1.0.9/DisplayDesktop-1.0.9.zip"
 
 
-def release(tag="1.0.9", assets=None, page="https://github.com/beepboopassisted/DisplayDesktop/releases/tag/1.0.9"):
+def release(tag="1.0.9", assets=None, page=f"{GH}/releases/tag/1.0.9"):
     if assets is None:
         assets = [{"name": "DisplayDesktop-1.0.9.zip", "browser_download_url": ZIP}]
     return {"tag_name": tag, "assets": assets, "html_url": page}
@@ -53,9 +54,9 @@ class Answer(unittest.TestCase):
 
     def test_without_its_zip_the_release_page(self):
         r = update.from_release(release(assets=[{"name": "other.zip", "browser_download_url": ZIP}]))
-        self.assertEqual(r.url, "https://github.com/beepboopassisted/DisplayDesktop/releases/tag/1.0.9")
+        self.assertEqual(r.url, f"{GH}/releases/tag/1.0.9")
         r = update.from_release(release(assets=[], page="https://elsewhere.example/x"))
-        self.assertEqual(r.url, "https://github.com/beepboopassisted/DisplayDesktop/releases/latest",
+        self.assertEqual(r.url, f"{GH}/releases/latest",
                          "only ever a github.com link")
 
     def test_not_a_release(self):
@@ -80,7 +81,7 @@ class Answer(unittest.TestCase):
         with mock.patch.object(update, "https_get", get):
             self.assertEqual(update.fetch(), update.Latest("1.0.9", ZIP))
         from src import __version__
-        self.assertEqual(seen, [("api.github.com", "/repos/beepboopassisted/DisplayDesktop/releases/latest",
+        self.assertEqual(seen, [("api.github.com", f"/repos/{update.REPO}/releases/latest",
                                  f"DisplayDesktop/{__version__}", "Accept: application/vnd.github+json",
                                  update.TIMEOUT_S)], "the app and its version only")
 
@@ -249,7 +250,7 @@ class Dialog(unittest.TestCase):
         self.assertTrue(cond(), "in time")
 
     def test_closed_during_the_download_a_new_dialog_follows_it(self):
-        # (AlloCalc's code review: the download's thread went on unwatched and a reopened dialog's Update Now started
+        # (before: the download's thread went on unwatched and a reopened dialog's Update Now started
         # a second prepare on the same update folder) one download; the new dialog gets its result
         UW, stage, go, calls, prepare = self.held_download()
         posted = []

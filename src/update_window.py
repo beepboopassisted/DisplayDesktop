@@ -46,7 +46,7 @@ _lock = threading.Lock()  # (UpdateWindow.job: shared by the download's thread a
 class Job:
     # Update Now's download (selfupdate.prepare on a thread): one per app (UpdateWindow.job) until a dialog takes its
     # result; `owner` = the dialog showing it. Closed during the download, a reopened dialog's Update Now follows it
-    # (AlloCalc's code review: the thread went on unwatched and a second prepare worked on the same update folder at
+    # (before: the thread went on unwatched and a second prepare worked on the same update folder at
     # once); ended with no dialog showing it: its update folder removed (nobody to restart)
     # `lines`: its log so far (selfupdate.prepare's `log`, on its thread; each posted as WM_APP_LOG)
     __slots__ = ("latest", "result", "done", "owner", "lines")

@@ -191,6 +191,19 @@ class Commands(unittest.TestCase):
         run.assert_not_called()
         box.assert_called_once()
 
+    def test_the_startup_argument_runs_the_app_as_the_sign_in_start(self):
+        # (the Startup shortcut's --startup: the only start that restores; user's rule)
+        from src import app as A
+        import inspect
+        with mock.patch.object(A, "_CreateMutexW", return_value=0), \
+                mock.patch("src.gui.message_box"), mock.patch("src.cli.run") as run:
+            self.assertEqual(A.main(["--startup"]), 1)  # (already running: the app's own path, never cli)
+        run.assert_not_called()
+        self.assertEqual(A.STARTUP_ARG, startup.SIGNIN_ARG)
+        src = inspect.getsource(A.main)
+        self.assertIn("at_signin = [a.lower() for a in argv] == [STARTUP_ARG]", src)
+        self.assertIn("TrayApp(recovery=recovery, at_signin=at_signin)", src)
+
     def test_start_reports_an_app_that_exits_at_once(self):
         proc = mock.Mock(pid=7, returncode=1)
         proc.poll.return_value = 1
@@ -358,15 +371,18 @@ class Commands(unittest.TestCase):
 
     def test_commands_load_neither_the_gui_nor_paths(self):
         # A command (here `stop`, with nothing running) loads neither the GUI layer nor paths (with json and re) nor
-        # threading: it starts faster. The app run imports them itself (app.main).
+        # threading: it starts faster. The app run imports them itself (app.main). What a bare `import ctypes`
+        # loads doesn't count (Python 3.14's ctypes imports sysconfig, which imports threading).
         import subprocess
-        code = ("import io, sys\n"
+        code = ("import io, sys, ctypes\n"
+                "base = set(sys.modules)\n"
                 "from contextlib import redirect_stdout\n"
                 "from src import app, cli\n"
                 "cli.is_running = lambda: False\n"
                 "with redirect_stdout(io.StringIO()):\n"
                 "    cli.run('stop')\n"
-                "print(sorted(m for m in ('src.gui', 'src.strings', 'src.paths', 'threading') if m in sys.modules))\n")
+                "print(sorted(m for m in ('src.gui', 'src.strings', 'src.paths', 'threading')\n"
+                "             if m in sys.modules and m not in base))\n")
         out = subprocess.run([sys.executable, "-B", "-c", code], cwd=startup.REPO_DIR, capture_output=True,
                              text=True, timeout=60, creationflags=0x08000000)  # CREATE_NO_WINDOW
         self.assertEqual((out.stderr, out.stdout.strip()), ("", "[]"))
@@ -419,12 +435,12 @@ class Paths(unittest.TestCase):
             self.assertEqual(startup.pythonw_command(), own)
             exe = f'"{own}"' if " " in own else own
             with mock.patch.object(startup, "pyw_program", return_value=""):
-                self.assertEqual(startup.target(), (own, f'-I -S -B "{startup.LAUNCHER}"'),
-                                 "the Startup shortcut's fallback target")
+                self.assertEqual(startup.target(), (own, f'-I -S -B "{startup.LAUNCHER}" --startup'),
+                                 "the Startup shortcut's fallback target (--startup: Windows' start at sign-in)")
             self.assertEqual(startup.app_command(), [own, "-I", "-S", "-B", startup.LAUNCHER])
 
     def test_a_drive_relative_folder_is_not_path(self):
-        # `\Python310` is relative to the current drive (isabs is True for it before Python 3.13).
+        # `\Python` is relative to the current drive (isabs is True for it before Python 3.13).
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         for name in ("tool.exe", "pyw.exe"):
@@ -632,7 +648,7 @@ class Shortcut(unittest.TestCase):
             self.assertEqual(C._python_exe(), os.path.join(real_dir, "python.exe"))
 
     def test_the_console_python_needs_a_drive_or_unc_root(self):
-        # `\Python310` is relative to the current drive (isabs is True for it before Python 3.13): not
+        # `\Python` is relative to the current drive (isabs is True for it before Python 3.13): not
         # a PATH folder for the console's python.exe either.
         from src import console as C
         d = tempfile.mkdtemp()
@@ -919,11 +935,11 @@ class StartupShortcut(unittest.TestCase):
         open(pyw, "w").close()
         with mock.patch.object(startup, "pyw_program", return_value=pyw):
             self.assertTrue(startup.pyw_opens())
-            self.assertEqual(startup.target(), (startup.LAUNCHER, ""))
+            self.assertEqual(startup.target(), (startup.LAUNCHER, "--startup"), "the start at sign-in says so")
             self.assertTrue(startup.set_enabled(True))
-            self.link_is((startup.LAUNCHER, ""))
+            self.link_is((startup.LAUNCHER, "--startup"))
             self.assertEqual(startup.state(), "on")
-        fallback = (startup.pythonw_command(), startup.launcher_args())
+        fallback = (startup.pythonw_command(), startup.launcher_args() + " --startup")
         for program in ("", os.path.join(tmp, "missing", "pyw.exe"), os.path.join(tmp, "editor.exe")):
             if program.endswith("editor.exe"):
                 open(program, "w").close()
@@ -1085,6 +1101,39 @@ class StartupShortcut(unittest.TestCase):
         self.assertEqual(changed, [1], "Auto-Restore Applications follows it")
         box.assert_called_once()
         self.assertEqual(box.call_args[0][0], SW.L.t("msg.startupFail"))
+
+
+class OldStartupShortcut(unittest.TestCase):
+    # (code review: a Startup shortcut written before --startup: the first sign-in after an update by dep, git or a zip
+    # restored nothing, and its first record dropped the last session's places)
+    LOGON_S = 1_800_000_000.0
+
+    def check(self, args="", since_s=40.0, enabled=True, manage=True, logon=True):
+        ft = int((self.LOGON_S + 11644473600) * 10**7) if logon else 0
+        with mock.patch.object(startup, "can_manage", return_value=manage), \
+                mock.patch.object(startup, "is_enabled", return_value=enabled), \
+                mock.patch.object(startup, "path", return_value=r"C:\x\DisplayDesktop.lnk"), \
+                mock.patch("src.shortcut.read_link", return_value={"exe": "pyw.exe", "args": args}):
+            return startup.old_signin_start(ft, self.LOGON_S + since_s)
+
+    def test_a_start_from_the_old_shortcut_right_after_signing_in_is_the_sign_in_start(self):
+        self.assertTrue(self.check())
+        self.assertTrue(self.check(args='-I -S -B "C:\\dev\\DisplayDesktop\\DisplayDesktop.pyw"'))
+
+    def test_anything_else_is_not(self):
+        self.assertFalse(self.check(args="--startup"), "the new shortcut passes --startup itself")
+        self.assertFalse(self.check(since_s=startup.SIGNIN_WINDOW_S + 1), "long after signing in: a start by hand")
+        self.assertFalse(self.check(since_s=-5), "a clock before the sign-in")
+        self.assertFalse(self.check(enabled=False), "Start With Windows off")
+        self.assertFalse(self.check(manage=False), "test mode")
+        self.assertFalse(self.check(logon=False), "sign-in time unknown")
+
+    def test_main_asks_it_for_a_start_without_arguments(self):
+        import inspect
+        from src import app as A
+        src = inspect.getsource(A.main)
+        self.assertIn("startup.old_signin_start(N.session_logon_time(), time.time())", src)
+
 
 
 if __name__ == "__main__":

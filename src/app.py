@@ -153,17 +153,23 @@ def make_thread_excepthook(get_app, quit_message: int):
 
 
 RECOVERY_ARG = "--recovery"
+# The start Windows makes at sign-in (the Startup shortcut's argument: startup.target): the only start that
+# restores (user's rule: Auto-Restore Applications On Startup; a start by hand or a restart leaves every window
+# where it is)
+STARTUP_ARG = "--startup"
 
 
 def main(argv: list[str] | None = None) -> int:
     # No arguments: run the app. `--recovery`: run it, Recovery first (cli `recovery` starts it
-    # so). `--quit`: ask a running copy to exit (silently). Anything else is a command for running from
-    # source (see cli.py): `start`, `stop`, `restart`, `recovery`.
+    # so). `--startup`: run it as Windows' start at sign-in (the Startup shortcut). `--quit`: ask a running copy to
+    # exit (silently). Anything else is a command for running from source (see cli.py): `start`, `stop`, `restart`,
+    # `recovery`.
     argv = sys.argv[1:] if argv is None else argv
     N.enable_per_monitor_dpi()  # before any window exists
 
     recovery = [a.lower() for a in argv] == [RECOVERY_ARG]
-    if argv and not recovery:
+    at_signin = [a.lower() for a in argv] == [STARTUP_ARG]
+    if argv and not recovery and not at_signin:
         if any(a.lower() == "--quit" for a in argv):
             quit_running_instance()
             return 0
@@ -182,6 +188,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     from .tray import WM_APP_QUIT, TrayApp
+    if not argv:
+        # (a Startup shortcut written before --startup: the sign-in start all the same, once, right after signing in)
+        import time
+        from . import startup
+        at_signin = startup.old_signin_start(N.session_logon_time(), time.time())
 
     app = None
     done = threading.Event()
@@ -215,7 +226,7 @@ def main(argv: list[str] | None = None) -> int:
 
     startup_error: BaseException | None = None
     try:
-        app = TrayApp(recovery=recovery)
+        app = TrayApp(recovery=recovery, at_signin=at_signin)
         G.run_message_loop()
     except BaseException as exc:  # noqa: BLE001
         if app is not None:

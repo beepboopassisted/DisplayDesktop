@@ -1,6 +1,11 @@
 # Opens real test windows in its own process (another app, as far as DisplayDesktop is concerned).
 #
 #     pythonw winhelper.py --out info.json --rect l,t,r,b --titles A B C [--floating] [--hang-after S --hang S]
+#                          [--popup] [--untitled] [--guid-class]
+#
+# --popup: borderless windows (WS_POPUP, as a full-screen video or game); --untitled: no title, a taskbar button
+# (WS_EX_APPWINDOW: as WPF apps); --guid-class: each window's class has a new GUID
+# (as WPF's HwndWrapper[App;;<GUID>]). The --titles stay the names in --out.
 #
 # Writes {"pid":..., "windows":{title: hwnd}, "floating": hwnd} to --out once the windows exist, then
 # pumps messages until the named event in --quit-event is set or --timeout seconds pass. With --hang,
@@ -22,6 +27,7 @@ from src import native as N  # noqa: E402
 
 WS_OVERLAPPEDWINDOW = 0x00CF0000
 WS_VISIBLE = 0x10000000
+WS_POPUP = 0x80000000
 
 _k = N.kernel32
 _CreateEventW = N._f(_k, "CreateEventW", N.H, ctypes.c_void_p, N.BOOL, N.BOOL, ctypes.c_wchar_p)
@@ -31,13 +37,13 @@ _PeekMessageW = N._f(N.user32, "PeekMessageW", N.BOOL, ctypes.POINTER(G.MSG), N.
 
 
 class TestWindow(G.Window):
-    def __init__(self, title, rect, color, ex_style=0, anchor=0):
+    def __init__(self, title, rect, color, ex_style=0, anchor=0, style=WS_OVERLAPPEDWINDOW, cls="WSTestWindow"):
         super().__init__()
         self.color = color
         l, t, r, b = rect
-        G.Window._register("WSTestWindow")
+        G.Window._register(cls)
         G.Window._creating = self
-        hwnd = G.CreateWindowExW(ex_style, "WSTestWindow", title, WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+        hwnd = G.CreateWindowExW(ex_style, cls, title, style | WS_VISIBLE,
                                  l, t, r - l, b - t, anchor, 0, G.Window._hinst, None)
         G.Window._creating = None
         self.hwnd = hwnd
@@ -72,6 +78,9 @@ def main() -> None:
     ap.add_argument("--hang", type=float, default=0)
     ap.add_argument("--quit-event", default="WSTestHelperQuit")
     ap.add_argument("--timeout", type=float, default=180)
+    ap.add_argument("--popup", action="store_true")
+    ap.add_argument("--untitled", action="store_true")
+    ap.add_argument("--guid-class", action="store_true")
     a = ap.parse_args()
     N.enable_per_monitor_dpi()
 
@@ -81,7 +90,13 @@ def main() -> None:
     w, h = (r - l) // 3, (b - t) // 3
     for i, title in enumerate(a.titles):
         x, y = l + 40 + (i % 4) * 60, t + 40 + (i % 4) * 50
-        windows[title] = TestWindow(title, (x, y, x + w, y + h), colors[i % len(colors)])
+        cls = "WSTestWindow"
+        if a.guid_class:
+            import uuid
+            cls = f"HwndWrapper[WSTest;;{uuid.uuid4()}]"
+        windows[title] = TestWindow("" if a.untitled else title, (x, y, x + w, y + h), colors[i % len(colors)],
+                                    ex_style=N.WS_EX_APPWINDOW if a.untitled else 0,
+                                    style=WS_POPUP if a.popup else WS_OVERLAPPEDWINDOW, cls=cls)
     floating = None
     if a.floating:
         first = next(iter(windows.values()))

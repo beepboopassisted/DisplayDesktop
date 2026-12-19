@@ -29,6 +29,10 @@ class FakeWindow:
     flags: int = 0             # WINDOWPLACEMENT flags (WPF_RESTORETOMAXIMIZED)
     holds_mode: bool = False   # full screen over a monitor in a display mode of its own (holds_display_mode)
     mode_changes: int = 0      # WM_SHOWWINDOW it got while holding its mode: each one a display mode change
+    # its app on losing the focus (games in exclusive full screen): 1 minimizes it while shown (SDL); 2 hidden too, which
+    # shows it minimized (an app calling ShowWindow(SW_MINIMIZE) whether hidden or not); 3 shows it as a window, out of
+    # full screen, hidden or not (DirectX leaving exclusive full screen)
+    blur_minimizes: int = 0
 
 
 @dataclass
@@ -235,6 +239,13 @@ class FakeWin:
     def set_foreground(self, h):
         self.calls.append(("fg", h))
         if h in self.windows:
+            old = self.windows.get(self.foreground)
+            if old is not None and h != self.foreground and old.blur_minimizes == 3:
+                l, t, _, _ = old.rect
+                old.rect, old.style, old.visible = (l + 200, t + 200, l + 1480, t + 920), N.WS_CAPTION, True  # (a window)
+            elif old is not None and h != self.foreground and old.blur_minimizes and old.show_cmd != 2 \
+                    and (old.visible or old.blur_minimizes == 2):
+                old.show_cmd, old.visible, old.frame = 2, True, None  # (its app minimizes it: shown, minimized)
             self.foreground = h
             return True
         return False
@@ -285,10 +296,15 @@ class FakeWin:
         if not w or not self.screen_list:
             return None
         r = w.frame if w.show_cmd == 3 and w.frame else w.rect  # (minimized: its restored position)
-        cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+        # As MonitorFromWindow: the display the window overlaps most, else the nearest one
+        best, area = None, 0
         for s in self.screen_list:
-            if s.bounds[0] <= cx < s.bounds[2] and s.bounds[1] <= cy < s.bounds[3]:
-                return s.device
+            a = max(0, min(r[2], s.bounds[2]) - max(r[0], s.bounds[0])) * max(0, min(r[3], s.bounds[3]) - max(r[1], s.bounds[1]))
+            if a > area:
+                best, area = s.device, a
+        if best is not None:
+            return best
+        cx, cy = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
 
         def dist(s):
             dx = max(s.bounds[0] - cx, 0, cx - s.bounds[2] + 1)
@@ -387,9 +403,9 @@ class FakeWin:
     def start_app(self, app_id):
         self.started_apps = getattr(self, "started_apps", []) + [app_id]
 
-    def running_programs(self):
-        # Lowercased program paths running now (the windows' programs).
-        return {w.exe.lower() for w in self.windows.values()}
+    def running_programs(self, skip_pid=0):
+        # Lowercased program paths running now (the windows' programs), but process skip_pid's.
+        return {w.exe.lower() for w in self.windows.values() if w.pid != skip_pid}
 
     def process_started(self, pid):
         # A process's start time: unique to that process in that boot (0 = unknown pid).

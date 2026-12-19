@@ -3,8 +3,10 @@
 # another desktop (any display), drag a card title to swap two desktops or move one to another display,
 # "+" adds a desktop, the trash deletes one (its windows join the desktop next to it), a window's
 # right-click menu moves it or deletes it from the save, a click on a card makes it the desktop that
-# display shows after Load. The Layout picker (under the legend) switches to any other saved display
-# layout (each set of displays has its own save): its displays are drawn where they were when saved. Under
+# display shows after Load. The Layout picker (under the legend) lists every profile with its saved display
+# layouts (user's; each set of displays has its own save in each profile): a pick switches to it (its displays
+# are drawn where they were when saved), the bin after a layout deletes it, the bin after a profile deletes the
+# profile (both asked first). Under
 # it, Allow Resize: a checkbox per saved app (layout.resize_key; one for every display layout): ticked, its
 # windows get their saved size back too wherever DisplayDesktop puts a window back (Load, the startup
 # put-back, reopened windows, displays back). Every change is written to layout.json at once;
@@ -16,11 +18,13 @@ import os
 from . import gui as G
 from . import native as N
 from . import strings as L
+from . import tray_menu as TM
 from .desktop_manager import MAX_DESKTOPS_PER_MONITOR, DesktopEntry, DesktopManager, MonitorEntry, WindowEntry
 from .layout import SHARED_HOSTS, resize_key
 from .overview import ACCENT, CAPTION_TEXT, TEXT_DIM, WHITE, Overview, _a, _c, fit
 
 MF_CHECKED = 0x8
+ID_ROW = 100  # the picker menu's rows: ID_ROW + i (LayoutEditor._choose_layout's rows[i])
 
 # Very dark blue instead of the Overview's near-black (no mixing up the two)
 BG = (8, 14, 38)
@@ -56,6 +60,7 @@ class SavedDesktops:
 
     def _load(self, saved) -> None:
         self.setup = saved.setup  # the display setup edited (layout.setup_key)
+        self.profile = getattr(saved, "profile", None)  # whose save (None: the profile in use)
         self.attached = saved.attached  # its displays are the ones attached now
         self.monitors = list(saved.monitors)  # SavedMonitor: device ordinal name work, in screen order
         self.shift = saved.shift
@@ -256,11 +261,11 @@ class SavedDesktops:
                     if f:
                         fields[e] = f
         removed, self.removed = self.removed, []
-        result = self._mgr.write_saved(fields, dict(self.showing), removed, self.setup)
+        result = self._mgr.write_saved(fields, dict(self.showing), removed, self.setup, self.profile)
         if result == 0:
             return True
         G.message_box(L.t("ed.writeFailed"), G.MB_OK | G.MB_ICONWARNING)
-        again = self._mgr.saved_layout(self.setup)
+        again = self._mgr.saved_layout(self.setup, self.profile)
         if not isinstance(again, int):
             self._load(again)
         return False
@@ -278,6 +283,7 @@ class LayoutEditor(Overview):
     _picker: tuple | None = None  # the Layout picker's rect (content coordinates) once laid out
     _resize_label: tuple | None = None  # "Allow Resize:" (content coordinates), None without saved apps
     _chips: tuple = ()  # ResizeChip per saved app
+    _menu_painter = None  # (the picker's menu while it is open: tray_menu.MenuPainter)
     BG_COLOR, CARD_COLOR, CARD_EDGE = BG, CARD_BG, CARD_BORDER
     CHIP_COLOR, CHIP_HOVER_COLOR, CHIP_EDGE = CHIP_BG, CHIP_HOVER, CHIP_BORDER
 
@@ -301,6 +307,12 @@ class LayoutEditor(Overview):
         if cls._open is not None:
             cls._open.close()
 
+    def _focus_back(self, restore: bool) -> None:
+        pass  # (it never takes the focus for a full-screen window: Overview.toggle's focus_leaving only)
+
+    def _focus_minimized(self) -> bool:
+        return False
+
     def _notice(self) -> str:
         return "" if self._mgr.count() or not self._mgr.attached else L.t("ed.nothing")
 
@@ -312,11 +324,21 @@ class LayoutEditor(Overview):
         names = " + ".join(setup) if setup else L.t("ed.noDisplays")
         return L.f("ed.layoutNow", names) if attached else names
 
+    @staticmethod
+    def profile_label(profile: str) -> str:
+        return profile or L.t("menu.profileDefault")
+
+    def _shown_profile(self) -> str:
+        # the profile whose layout is shown ("": Default)
+        md = self._mgr
+        return md.real.profile if md.profile is None else md.profile
+
     def _picker_text(self) -> str:
-        # (the layout shown: its displays in screen order, as the rows below)
+        # (the layout shown: its profile, its displays in screen order, as the rows below)
         md = self._mgr
         names = tuple(m.name for m in md.monitors) if len(md.monitors) == len(md.setup) else md.setup
-        return L.f("ed.layout", self.layout_name(names, md.attached))
+        return L.f("ed.layout", f"{self.profile_label(self._shown_profile())}:  "
+                                f"{self.layout_name(names, md.attached)}")
 
     def _top_extra(self, hdc, x0: int, y: int, max_w: int) -> int:
         s = self.s
@@ -406,33 +428,116 @@ class LayoutEditor(Overview):
                 return ("resize", c)
         return super().hit(x, y)
 
-    def _choose_layout(self) -> None:
-        # The picker's menu: every saved display layout (the one attached now first); the one picked is
-        # read and shown for editing
+    def picker_rows(self) -> tuple[list, list]:
+        # The picker menu (user's: every layout and profile): (its items for tray_menu, rows: (profile, setup or
+        # None for the profile's own row)). Each profile (Default first, the others A-Z; the one in use marked)
+        # with a bin unless Default, then its layouts indented (the check column), the one shown ticked, each with
+        # a bin; a line between profiles
         real = self._mgr.real
-        setups = real.saved_setups()
-        now = setups[0] if setups else ()
-        menu = G.CreatePopupMenu()
-        for i, setup in enumerate(setups, start=1):
-            G.AppendMenuW(menu, G.MF_STRING | (MF_CHECKED if setup == self._mgr.setup else 0), i,
-                          self.layout_name(setup, setup == now))
+        in_use, now = real.profile, real.attached_setup
+        shown = (self._shown_profile(), self._mgr.setup)
+        items, rows = [], []
+        for profile, setups in real.saved_profiles():
+            if items:
+                items.append(None)
+            label = self.profile_label(profile)
+            rows.append((profile, None))
+            items.append(TM.Item(ID_ROW + len(rows) - 1, L.f("ed.inUse", label) if profile == in_use else label,
+                                 trash=bool(profile)))
+            for setup in setups:
+                rows.append((profile, setup))
+                items.append(TM.Item(ID_ROW + len(rows) - 1, self.layout_name(setup, setup == now),
+                                     check=(profile, setup) == shown, trash=True))
+        return items, rows
+
+    def _choose_layout(self) -> None:
+        # The picker's menu (picker_rows): a layout picked is read and shown for editing; a profile's row: its
+        # first layout; a bin (where the click was: tray_menu's trash_at) deletes that layout or profile, asked first
+        items, rows = self.picker_rows()
         x, y, _, h = self._picker
         sx, sy = G.client_to_screen(self.hwnd, x, y + h - self._scroll)
+        painter = self._menu_painter = TM.MenuPainter(self.hwnd, TM.all_items(items), TM.dpi_at((sx, sy)))
+        menu = 0
         self._acting = True  # the menu must not close the editor
         try:
+            menu = TM.build_menu(items)
             chosen = G.TrackPopupMenu(menu, G.TPM_RETURNCMD | G.TPM_RIGHTBUTTON, sx, sy, 0, self.hwnd, None)
+            trash = chosen >= ID_ROW and painter.trash_at(chosen, N.cursor_pos())
         finally:
             self._acting = False
-            G.DestroyMenu(menu)
-        if not 1 <= chosen <= len(setups) or setups[chosen - 1] == self._mgr.setup:
+            if menu:
+                G.DestroyMenu(menu)
+            painter.close()
+            self._menu_painter = None
+        if not ID_ROW <= chosen < ID_ROW + len(rows):
             return
-        saved = real.saved_layout(setups[chosen - 1])
+        profile, setup = rows[chosen - ID_ROW]
+        if trash:
+            self._delete(profile, setup)
+            return
+        if setup is None:
+            setups = next((s for p, s in self._mgr.real.saved_profiles() if p == profile), [])
+            if not setups:
+                return
+            setup = setups[0]
+        self.show_layout(profile, setup)
+
+    def show_layout(self, profile: str, setup: tuple) -> bool:
+        # A profile's saved layout of a display setup shown for editing; whether it is
+        real = self._mgr.real
+        if (profile, setup) == (self._shown_profile(), self._mgr.setup):
+            return True
+        saved = real.saved_layout(setup, None if profile == real.profile else profile)
         if isinstance(saved, int):
             G.message_box(L.t("ed.readFailed"), G.MB_OK | G.MB_ICONWARNING)
-            return
+            return False
         self._mgr = SavedDesktops(real, saved)
         self._scroll = 0
         self._build()
+        return True
+
+    def _ask(self, text: str) -> bool:
+        # Yes/No, No the default; the editor stays open meanwhile
+        self._acting = True
+        try:
+            return G.message_box(text, G.MB_YESNO | G.MB_ICONQUESTION | G.MB_DEFBUTTON2) == G.IDYES
+        finally:
+            self._acting = False
+
+    def _delete(self, profile: str, setup: tuple | None) -> None:
+        # A bin in the picker menu: that layout (setup) of the profile, or (None) the profile itself, deleted
+        # after a Yes; the layout shown gone: the profile in use's of the displays attached now shown instead
+        real = self._mgr.real
+        label = self.profile_label(profile)
+        if setup is None:
+            text = L.f("prof.deleteConfirm", label) + (L.t("prof.deleteInUse") if profile == real.profile else "")
+        else:
+            text = L.f("ed.deleteLayout", self.layout_name(setup, setup == real.attached_setup), label)
+        if not self._ask(text):
+            return
+        shown, in_use = self._shown_profile(), real.profile
+        result = real.delete_profile(profile) if setup is None else \
+            real.delete_layout(setup, None if profile == real.profile else profile)
+        if result < 0:
+            G.message_box(L.t("ed.deleteFailed"), G.MB_OK | G.MB_ICONWARNING)
+            return
+        if shown == profile and (setup is None or setup == self._mgr.setup):
+            saved = real.saved_layout()
+            if not isinstance(saved, int):
+                self._mgr = SavedDesktops(real, saved)
+                self._scroll = 0
+        elif real.profile != in_use:
+            # (the profile in use changed: the layout shown is read again; its entries are the save in use's now)
+            saved = real.saved_layout(self._mgr.setup, shown)
+            if not isinstance(saved, int):
+                self._mgr = SavedDesktops(real, saved)
+        self._build()
+
+    def on_message(self, msg, wp, lp):
+        if msg in (TM.WM_MEASUREITEM, TM.WM_DRAWITEM) and self._menu_painter is not None:
+            p = self._menu_painter
+            return 1 if (p.measure(lp) if msg == TM.WM_MEASUREITEM else p.draw(lp)) else None
+        return super().on_message(msg, wp, lp)
 
     def _layout_tile(self, win: WindowEntry, b):
         # (no live preview: these are saved places, not windows)
