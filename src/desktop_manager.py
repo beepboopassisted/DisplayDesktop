@@ -21,7 +21,8 @@ from collections.abc import Callable
 
 from . import native as N
 from .last_shown import LastShown
-from .layout import NO_PROFILE, Entry, Place, WindowLayout, exe_key, number_new, order_of, setup_key
+from .layout import (NO_PROFILE, Entry, Place, WindowLayout, edge_slack, exe_key, number_new, on_screen, order_of,
+                     setup_key, workspace_shift)
 from .places import REFRESH_MS, WindowPlaces, same_boot
 from .reopen import Instances
 from . import datafolder, paths
@@ -911,13 +912,15 @@ class DesktopManager:
         return True
 
     def _keep_on(self, h: int, device: str) -> None:
-        # A window placed on a display that hangs over onto another so far that Windows counts it there (grown on a
-        # bigger display; or an app keeping its pixel size from a display of a higher scale): moved into the display's
-        # work area as far as it fits, its size kept (never resized), so it is on that display (else the next sync
-        # adopted it on the other one)
+        # A window just placed on a display (as it is after the placement: its app may have resized it for that
+        # display's scale), moved into the display's work area, its size kept (never resized), when it hangs over
+        # onto another display so far that Windows counts it there (grown on a bigger display; or an app keeping its
+        # pixel size from a display of a higher scale): as far as it fits, so it is on that display (else the next
+        # sync adopted it on the other one); or (user's) when it hangs off the screen (layout.on_screen)
         w = self._win
-        if w.is_iconic(h) or w.monitor_device_of_window(h) == device:
+        if w.is_iconic(h):
             return
+        elsewhere = w.monitor_device_of_window(h) != device
         with w.in_window_dpi_context(h):
             scr = {s.device: s for s in w.screens()}
             dst, wp = scr.get(device), w.get_placement(h)
@@ -926,8 +929,11 @@ class DesktopManager:
             dx, dy = self._workspace_shift(h, scr.values())  # placement -> screen coordinates (and back)
             l, t, r, b = self._shift(wp.rcNormalPosition.tup(), dx, dy)
             dl, dt, dr, db = dst.work
-            x = min(max(l, dl), max(dl, dr - (r - l)))
-            y = min(max(t, dt), max(dt, db - (b - t)))
+            if elsewhere:
+                x = min(max(l, dl), max(dl, dr - (r - l)))
+                y = min(max(t, dt), max(dt, db - (b - t)))
+            else:
+                x, y, _, _ = on_screen((l, t, r, b), dst.work, scr.values(), edge_slack(h, w))
             if (x, y) == (l, t):
                 return
             wp.rcNormalPosition = N.RECT(*self._shift((x, y, x + r - l, y + b - t), -dx, -dy))
@@ -2614,15 +2620,8 @@ class DesktopManager:
         return x(rect[0]), y(rect[1]), x(rect[2]), y(rect[3])
 
     def _workspace_shift(self, h: int, screens) -> tuple[int, int]:
-        # A window's placement (Get/SetWindowPlacement) is in workspace coordinates unless it is a
-        # tool window: screen coordinates measured from the top-left of the main display's work area,
-        # which is not the screen origin when something is docked at the main display's top or left.
-        # Returns what to add to a placement for screen coordinates (`screens` read in the same DPI
-        # context as the placement).
-        if self._win.get_exstyle(h) & N.WS_EX_TOOLWINDOW:
-            return 0, 0
-        main = next((s for s in screens if s.primary), None)
-        return (main.work[0], main.work[1]) if main is not None else (0, 0)
+        # (layout.workspace_shift)
+        return workspace_shift(h, self._win, screens)
 
     @staticmethod
     def _shift(rect, dx: int, dy: int) -> tuple[int, int, int, int]:

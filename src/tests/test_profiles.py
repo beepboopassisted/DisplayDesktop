@@ -151,7 +151,7 @@ class Profiles(Base):
     def test_save_and_load_use_the_profile_in_use(self):
         self.m.save_desktops()
         self.m.create_profile("Work")
-        self.move(self.b, (500, 500, 1300, 1100))
+        self.move(self.b, (500, 400, 1300, 1000))
         self.assertEqual(self.m.save_desktops(), 2)
         d = self.data()
         self.assertEqual(self.lefts(d["Profiles"][0]["Setups"]), [200, 500], "Save: into Work")
@@ -159,7 +159,7 @@ class Profiles(Base):
         self.move(self.b, (10, 10, 810, 610))
         self.m.load_desktops()
         self.m.sync()
-        self.assertEqual(self.rect(self.b), (500, 500, 1300, 1100), "Load: Work's place")
+        self.assertEqual(self.rect(self.b), (500, 400, 1300, 1000), "Load: Work's place")
 
     def test_selecting_a_profile_loads_it(self):
         self.m.save_desktops()  # (default: the browser at 100)

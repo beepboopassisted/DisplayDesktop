@@ -33,6 +33,7 @@ class FakeWindow:
     # shows it minimized (an app calling ShowWindow(SW_MINIMIZE) whether hidden or not); 3 shows it as a window, out of
     # full screen, hidden or not (DirectX leaving exclusive full screen)
     blur_minimizes: int = 0
+    dpi: int = 96              # the DPI the window sees (window_dpi; the made-up displays are 96 DPI)
 
 
 @dataclass
@@ -249,6 +250,10 @@ class FakeWin:
             self.foreground = h
             return True
         return False
+
+    def window_dpi(self, h):
+        w = self.windows.get(h)
+        return w.dpi if w else 96
 
     def get_window_rect(self, h):
         w = self.windows.get(h)

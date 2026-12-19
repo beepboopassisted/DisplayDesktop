@@ -462,3 +462,87 @@ class InstancesUnit(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+TOOL = dict(exe=r"C:\Apps\Python\pythonw.exe", cls="TkTopLevel")  # (a made-up script app's window)
+
+
+class GrowsOnDisplay2(FakeWin):
+    # An app that sizes its window for display 2's scale when it lands there (as on WM_DPICHANGED): 1.5 times as big
+    def set_placement(self, h, wp):
+        ok = super().set_placement(h, wp)
+        w = self.windows.get(h)
+        if ok and w is not None and w.rect[0] >= 1920 and not getattr(w, "grown", False):
+            w.grown = True
+            l, t, r, b = w.rect
+            w.rect = (l, t, l + (r - l) * 3 // 2, t + (b - t) * 3 // 2)
+        return ok
+
+
+class NeverOffScreen(Base):
+    # (user's: "Make sure DD doesn't reposition windows off screen": an app's window dragged partly off the screen and
+    # closed came back there, partly off the screen, at its next start, and its drawing broke)
+
+    def tool(self, rect, **kw):
+        return self.win.add("Example Tool", 0 if rect[0] < 1920 else 1, rect=rect, **dict(TOOL, **kw))
+
+    def closed_at(self, rect, opens_at=WHERE_WINDOWS_PUTS_IT):
+        # A new run: the app's window dragged to `rect` and closed, then its next window opened at `opens_at` (its
+        # own size): put back by DisplayDesktop (REOPENED WINDOWS)
+        self.dir = tempfile.mkdtemp(prefix="ws-test-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        m = self.manager()
+        h = self.tool(WHERE_WINDOWS_PUTS_IT)
+        self.step(m)
+        self.win.windows[h].rect = rect
+        self.step(m)
+        self.win.close(h)
+        self.step(m)
+        again = self.tool(opens_at)
+        m.sync()
+        return m, again
+
+    def test_a_window_reopened_where_one_hung_off_the_screen_comes_back_on_it(self):
+        for rect, want, where in (
+                ((3500, 300, 4300, 900), (3048, 300, 3848, 900), "off display 2's right edge"),
+                ((200, 700, 1000, 1300), (200, 448, 1000, 1048), "off the bottom"),
+                ((-500, 100, 300, 700), (-8, 100, 792, 700), "off the left edge"),
+                ((400, -200, 1200, 400), (400, 0, 1200, 600), "above the top: its title bar on the screen")):
+            with self.subTest(where):
+                self.win = FakeWin()
+                m, again = self.closed_at(rect)
+                self.assertEqual((self.where(m, again), self.rect(again)), ((D2 if rect[0] >= 1920 else D1, 0), want),
+                                 "moved onto its display, as far as it hung off (EDGE_SLACK over), its size kept")
+
+    def test_a_window_on_the_screen_comes_back_exactly_there(self):
+        for rect, where in (((-7, 0, 793, 600), "flush with the left edge (Windows 11's invisible border over it)"),
+                            ((3047, 100, 3847, 700), "flush with display 2's right edge"),
+                            ((100, 460, 900, 1060), "behind the taskbar: on the screen"),
+                            ((1500, 100, 2300, 700), "across both displays")):
+            with self.subTest(where):
+                self.win = FakeWin()
+                m, again = self.closed_at(rect)
+                self.assertEqual(self.rect(again), rect)
+
+    def test_a_window_bigger_than_its_display_comes_back_at_its_top_left(self):
+        m, again = self.closed_at((100, 100, 900, 700), opens_at=(300, 0, 2300, 1200))  # (2000 x 1200: never resized)
+        self.assertEqual(self.rect(again), (-8, 0, 1992, 1200), "its title bar and left edge on its display")
+        self.step(m)
+        self.assertEqual(self.rect(again), (-8, 0, 1992, 1200), "left there")
+
+    def test_a_window_its_app_grows_on_its_display_is_kept_on_the_screen(self):
+        self.win = GrowsOnDisplay2()
+        m, again = self.closed_at((2900, 300, 3700, 900))  # (on the screen: 800 x 600)
+        self.assertEqual(self.rect(again), (2648, 148, 3848, 1048), "grown to 1200 x 900 there, then moved onto it")
+        self.assertEqual(self.where(m, again), (D2, 0))
+
+    def test_load_puts_a_window_saved_off_the_screen_back_on_it(self):
+        m = self.manager()
+        h = self.tool((200, 700, 1000, 1300))  # (hanging off the bottom)
+        self.step(m)
+        m.save_desktops()
+        self.win.windows[h].rect = (100, 100, 900, 700)
+        self.step(m)
+        m.load_desktops(start_apps=False)
+        m.sync()
+        self.assertEqual(self.rect(h), (200, 448, 1000, 1048))

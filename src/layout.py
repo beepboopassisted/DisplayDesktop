@@ -47,6 +47,12 @@ NO_PROFILE = -6    # use_profile / delete_profile: no profile of that name (the 
 BAD_NAME = -7      # create_profile: the name can't be a profile's (profiles.name_problem)
 TOO_MANY = -8      # create_profile: there are MAX_PROFILES already
 MAX_PROFILES = 10  # profiles besides the default one (user's rule: 10 at most)
+# (user's) NEVER OFF SCREEN: a window DisplayDesktop places (apply: the startup restore, Load, a reopened window, a
+# display back; DesktopManager._keep_on after it) that would hang off the screen, past every display's edge, is moved
+# (never resized) into its display's work area as far as it fits; one bigger than it goes to its top-left (title bar
+# on screen). Windows 11's invisible resize border lets a window flush with a screen edge hang over by 7 px at 96 DPI
+# on its sides and bottom: up to EDGE_SLACK px at 96 DPI (scaled to the window's DPI) doesn't count
+EDGE_SLACK = 8
 
 _FIELDS = ("Exe", "Class", "TitleHash", "Display", "Desktop", "WorkLeft", "WorkTop", "ShowCmd",
            "Left", "Top", "Right", "Bottom", "Order", "App")
@@ -220,6 +226,38 @@ EXE_CACHE_MAX = 1024  # program paths kept per (window, process)
 
 
 @functools.lru_cache(maxsize=1024)  # titles repeat on every 2 s record (room for many open windows' titles)
+def edge_slack(h: int, win) -> int:
+    # EDGE_SLACK in the window's own coordinates (its DPI)
+    return (EDGE_SLACK * win.window_dpi(h) + 95) // 96
+
+
+def on_screen(rect, work, screens, slack: int) -> tuple[int, int, int, int]:
+    # NEVER OFF SCREEN: `rect` (screen coordinates) as it is while all of it, less `slack` on its sides and bottom, is
+    # on the displays (`screens`' bounds: behind a taskbar counts); else moved into `work` as far as it fits (its
+    # sides and bottom up to `slack` over), its size kept
+    l, t, r, b = rect
+    sl, sr, sb = l + slack, r - slack, b - slack
+    if sr > sl and sb > t and sum(max(0, min(sr, x2) - max(sl, x1)) * max(0, min(sb, y2) - max(t, y1))
+                                  for x1, y1, x2, y2 in {s.bounds for s in screens}) >= (sr - sl) * (sb - t):
+        return l, t, r, b
+    width, height = r - l, b - t
+    lo = work[0] - slack
+    x = min(max(l, lo), max(lo, work[2] + slack - width))
+    y = min(max(t, work[1]), max(work[1], work[3] + slack - height))
+    return x, y, x + width, y + height
+
+
+def workspace_shift(h: int, win, screens) -> tuple[int, int]:
+    # A window's placement (Get/SetWindowPlacement) is in workspace coordinates unless it is a tool window: screen
+    # coordinates measured from the top-left of the main display's work area, which is not the screen origin when
+    # something is docked at the main display's top or left. Returns what to add to a placement for screen
+    # coordinates (`screens` read in the same DPI context as the placement)
+    if win.get_exstyle(h) & N.WS_EX_TOOLWINDOW:
+        return 0, 0
+    main = next((s for s in screens if s.primary), None)
+    return (main.work[0], main.work[1]) if main is not None else (0, 0)
+
+
 def title_hash(title: str) -> str:
     # First 12 bytes of SHA-256 of the UTF-8 title, as uppercase hex (same as the C# version).
     return _sha256(title.encode("utf-8", "surrogatepass")).hexdigest()[:24].upper()
@@ -1002,7 +1040,7 @@ class WindowLayout:
         # is not touched. A hidden window stays hidden (placement with SW_HIDE: only its position
         # moves; the caller applies the saved state when it shows it). The caller skips windows that
         # are not responding. `resize` (its app ticked Allow Resize in tray Edit): the saved size too, no
-        # bigger than the display's work area
+        # bigger than the display's work area. Never off screen (on_screen: moved into the display's work area)
         with win.in_window_dpi_context(h):
             work = win.get_work_area(device)
             wp = win.get_placement(h)
@@ -1016,7 +1054,11 @@ class WindowLayout:
                 height = min(e.Bottom - e.Top, work[3] - work[1])
             # Otherwise only the saved position: the window keeps its own size (DisplayDesktop never
             # resizes windows unasked)
-            rc = (e.Left + dx, e.Top + dy, e.Left + dx + width, e.Top + dy + height)
+            screens = win.screens()
+            ox, oy = workspace_shift(h, win, screens)  # (placement -> screen coordinates, and back)
+            left, top = e.Left + dx + ox, e.Top + dy + oy
+            x, y, _, _ = on_screen((left, top, left + width, top + height), work, screens, edge_slack(h, win))
+            rc = (x - ox, y - oy, x - ox + width, y - oy + height)
             if wp.showCmd == e.ShowCmd and wp.rcNormalPosition.tup() == rc:
                 return False
             wp.flags = 0

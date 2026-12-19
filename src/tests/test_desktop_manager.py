@@ -1786,7 +1786,7 @@ class ThreeOfAKind(Base):
              (c, dict(dev=D2, desk=2, rect=(2880, 0, 3840, 520)))],
             # moved again: one maximized, one dragged to the other display
             [(a, dict(dev=D2, desk=1, rect=(1920, 520, 2880, 1040))), (b, dict(show_cmd=N.SW_SHOWMAXIMIZED)),
-             (c, dict(dev=D1, desk=2, rect=(100, 600, 900, 1000)))],
+             (c, dict(dev=D1, desk=2, rect=(100, 500, 900, 900)))],  # (on screen at STACKED's size too)
         ]
         for n, moves in enumerate(rounds, start=1):
             for h, how in moves:

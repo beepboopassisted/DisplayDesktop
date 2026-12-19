@@ -568,6 +568,11 @@ def get_visible_frame(h: int) -> tuple[int, int, int, int] | None:
     return get_window_rect(h)
 
 
+def window_dpi(h: int) -> int:
+    # The DPI a window sees (96 for a DPI-unaware one: its coordinates are scaled to 96)
+    return GetDpiForWindow(h) or 96
+
+
 def set_window_pos(h: int, x: int, y: int, w: int, hh: int, flags: int) -> bool:
     return bool(_SetWindowPos(h, 0, x, y, w, hh, flags))
 
